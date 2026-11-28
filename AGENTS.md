@@ -38,8 +38,8 @@ flow and current status.
    and record any local change to a vendored core in its `UPSTREAM` or `.core`
    file.
 7. **Do not hand-write configurations or wrappers from nothing.** Use
-   `./mosaic config-author` and `./mosaic wrapper-smith`, then edit their
-   output.
+   `./mosaic config-author` and `./mosaic wrapper-smith`, and for an eFPGA
+   design `./mosaic efpga new`, then edit their output.
 8. **Do not change `soc.target: tapeout` rules** in `core_registry.py` without a
    hardened design that justifies it. That matrix states what has physical
    evidence.
@@ -54,8 +54,9 @@ flow and current status.
     `tb/mosaic_soc/run_efpga.sh`, `tb/mosaic_soc/run_fw.sh` and
     `tb/mosaic_soc/run_generic.sh` with `EFPGA_DESIGN`,
     `tb/efpga/run_powerup.sh`, `tb/efpga/run_netlist.sh`,
-    `tb/efpga/run_block.sh`, `tb/efpga/run_soc_block.sh` and
-    `flow/librelane/scripts/efpga_synth.sh`. It removes
+    `tb/efpga/run_block.sh`, `tb/efpga/run_soc_block.sh`, `tb/efpga/run_diff.sh`,
+    `flow/librelane/scripts/efpga_synth.sh`, `efpga_harden.sh` and
+    `./mosaic efpga`. It removes
     the PDK variables and gives the tools their own `HOME`
     ([docs/efpga.md](docs/efpga.md)).
 

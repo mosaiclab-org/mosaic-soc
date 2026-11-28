@@ -1,0 +1,102 @@
+---
+name: efpga
+description: Check a Verilog design against itself on the eFPGA fabric, run it in the SoC's eFPGA, time it on a hardened layout, build the fabric's macro, or harden a SoC with it. Use for any eFPGA task instead of calling the tb/efpga, tb/mosaic_soc or flow/librelane/scripts/efpga_* scripts directly.
+---
+
+# efpga
+
+One command for the eFPGA's jobs. It turns named options into the
+scripts' `EFPGA_*` variables, refuses in seconds what would fail hours in, and
+passes only on each runner's verdict line, never on an exit code.
+
+```bash
+# A design to start from, never written from nothing: <name>.v with the
+# shell's ports and <name>_test.c, its check; both pass as written.
+./mosaic efpga new my_design [--dir DIR]
+
+# First, a design for the shell (docs/efpga.md, "A user's design") against its
+# own RTL on the fabric: the same random stimulus, every output compared in
+# every cycle, in Icarus and Verilator. No test needed. A few minutes.
+./mosaic efpga check my_design.v [other.v ...]
+./mosaic efpga check my_design.v --preset medium
+./mosaic efpga check my_design.v --macro build/efpga_netlist/fabric   # on the macro's netlist
+
+# The design loaded by the SoC's firmware from flash and simulated. Minutes.
+./mosaic efpga run my_design.v --test my_design_test.c
+./mosaic efpga run my_design.v --config configs/mosaic_block_efpga.yaml
+
+# The same, timed first at nine corners on the hardened fabric and refused if
+# it fails; --layout adds the wrapper's side measured on a SoC layout made with
+# that macro (`efpga harden` writes final_<design name>).
+./mosaic efpga run my_design.v --config configs/mosaic_block_efpga.yaml \
+    --macro build/efpga_netlist/fabric \
+    --layout flow/librelane/experimental/final_mosaic_block_efpga
+
+# Physical, hours, a person runs them (MOSAIC_AGENT_TOOL=1 is refused):
+./mosaic efpga macro                                   # ~4.5 h: tiles, stitch, netlist benches
+./mosaic efpga harden --config configs/mosaic_block_efpga.yaml          # block
+./mosaic efpga harden --config configs/mosaic_block_efpga.yaml \
+    --chip flow/librelane/slots/slot_1x1_efpga.yaml                     # chip, ~14 h
+# After a failure past the layout (timing, the netlist bench, a shutdown): keep
+# the layout if it was made from the same inputs, time and simulate it again.
+./mosaic efpga harden --config configs/mosaic_block_efpga.yaml --resume
+
+# The checks alone:
+./mosaic flow-preflight efpga --soc-config configs/mosaic_block_efpga.yaml \
+    --macro build/efpga_netlist/fabric --chip
+```
+
+| job | runs | passes on |
+|---|---|---|
+| `check` | `tb/efpga/run_diff.sh` (flow `efpga-diff`) | `TB PASS diff=` |
+| `run`, a SoC with SRAM | `tb/mosaic_soc/run_fw.sh` (flow `tb-soc-fw`) | `EXIT SUCCESS` |
+| `run`, a SoC without SRAM (Block A) | `tb/mosaic_soc/run_generic.sh` (flow `tb-soc-generic`); no `--test` | `EXIT SUCCESS` |
+| `macro` | `tb/efpga/run_netlist.sh` (flow `efpga-macro`), writes `build/efpga_netlist/fabric` | `TB PASS netlist=` |
+| `harden` | `flow/librelane/scripts/efpga_harden.sh` (flow `efpga-harden`): layout, the bench designs timed on it, its netlist bench | `TB PASS block=` |
+
+A design that `does not fit the fabric` names what it needs against what the
+preset has: make it smaller or use a larger preset (`--preset medium` for
+`check`, `soc.efpga.preset` of the configuration for `run`).
+
+A design `run` refuses to time (`### RESULT: refused`) fails setup or hold at
+its clock division. Ask for a larger one with `--div`, up to 16, or shorten the
+design's paths.
+
+## What it refuses before running, and what each cost
+
+| check | the run that paid for it |
+|---|---|
+| RAM plus swap under 10 GB for a chip, 7 GB for a block | KLayout's DRC was killed at 8.6 GB, 2 h 22 in (2026-11-09) |
+| `--layout` hardened with another macro than `--macro` (recorded in its `efpga_macro.json`; a layout made before 2026-11-27 records none and only warns) | the stale pairing docs/efpga.md warned of: `final_block_efpga` holds the macro of 2026-10-31 |
+| `harden` with a macro the current generator would not pass | a layout around the 2026-10-31 macro fails KLayout's antenna deck |
+| a run tag that exists, without `--overwrite` or `--resume` | `efpga_block.sh` deletes `runs/<tag>` first; `chip_efpga` holds committed evidence |
+| `--resume` of a layout made from other inputs (its `efpga_inputs.json` beside the final views: configuration, sources, headers, the macro's liberty and views, the flow's files), or of one that records none | a shutdown stopped the chip's netlist bench on 2026-11-25, 4 h in, after a 9-hour layout |
+| `--test` on a SoC without SRAM | `run_generic.sh` checks window word 0 only |
+| no GF180MCU PDK | `make -C flow/librelane clone-pdk` |
+
+It does not refuse a missing RTL bundle: `efpga_harden.sh` generates it and
+says so. The sweep's `efpga_chip` died in 3 s on 2026-11-24 for want of one.
+
+## Failure playbook
+
+- **`refused before running`**: the message names the fix.
+- **`check` fails**: `WRONG <simulator>_<design>_seed<n>` with `output_mismatch`
+  is the fabric disagreeing with the design's RTL; its log in
+  `build/efpga_diff/obj/` prints the first cycles that differ, as
+  `{ack,done,rdata,result,out,oe}`. `vacuous` means no output changed: the
+  design does nothing the stimulus reaches. `TB FAIL reason=compilation` is the
+  design itself (ports not the shell's, or more logic cells than the preset
+  has: 64 in `small`, 384 in `medium`).
+- **`run` fails without `EXIT SUCCESS`**: read `stdout_tail`. `eFPGA compilation
+  failed` is the design (ports not the shell's, or it does not fit).
+- **`harden` fails**: the step's own line says where. `BLOCK FAIL` is the layout
+  (`flow/librelane/experimental/runs/<tag>/`), `STA ... FAIL` the timing,
+  `TB FAIL` the netlist bench (`build/efpga_soc_obj/`).
+- Never run `FABulous` yourself (AGENTS.md rule 10). Every job here reaches it
+  only through `util/mosaic_gen/efpga_gen.py`.
+
+## MCP tools
+
+Every MCP session starts with `session_new` (the user's request, verbatim) and `request_scope` (a scope the installation allows; `physical`/`integration` also need a person to run `mosaic approve <scope>` in a terminal). Before claiming success, call `session_status` and report its verdict.
+
+No MCP tool exposes this skill yet. In a gated session (plugin or `mosaic agent --driver claude|omp`) do not run it through a shell: ask the user to run the CLI command shown above and paste the JSON back.

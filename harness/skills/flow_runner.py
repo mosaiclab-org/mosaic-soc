@@ -242,6 +242,21 @@ FLOWS: Dict[str, Dict[str, Any]] = {
         "evidence": False,
         "timeout": 900,
     },
+    # Designs bound by the shell, each against itself on the fabric: their RTL
+    # and the fabric configured with them, the same random stimulus, every
+    # output equal in every cycle (`mosaic efpga check`). The designs follow
+    # as arguments; EFPGA_PRESET and EFPGA_NETLIST in the environment.
+    "efpga-diff": {
+        "cmd": ["bash", "tb/efpga/run_diff.sh"],
+        "marker": r"^TB PASS diff=",
+        "description": "eFPGA designs, RTL against the fabric configured with them",
+        "effect": "execute",
+        "cost": "minutes",
+        "scopes": ["testbench", "simulation", "integration", "physical"],
+        "approval": False,
+        "evidence": False,
+        "timeout": 2 * 3600,      # a netlist's build and runs; the RTL takes minutes
+    },
     # ── generator/config pytests ──
     # Gate-level simulation of the ROUTED netlist. Registered as a flow, and
     # required for a physical claim, because of what 2026-08-12 established:
@@ -286,6 +301,33 @@ FLOWS: Dict[str, Dict[str, Any]] = {
         "approval": True,
         "evidence": False,
         "timeout": 7200,
+    },
+    # ── eFPGA physical flows (`mosaic efpga macro|harden` call these) ──
+    # Each passes on its runner's own verdict line, the success marker of its
+    # sweep step in scripts/run_sweep.sh, never on the exit code alone.
+    "efpga-macro": {
+        "cmd": ["bash", "tb/efpga/run_netlist.sh"],
+        "marker": r"^TB PASS netlist=",
+        "description": "eFPGA fabric hardened as tiles and stitched into a macro, netlist simulated",
+        "effect": "execute",
+        "cost": "hours",
+        "scopes": ["physical"],
+        "approval": True,
+        "evidence": False,
+        "timeout": 8 * 3600,      # 4 h 32 measured on 2026-11-24
+    },
+    "efpga-harden": {
+        # The macro, tag and SoC configuration follow as arguments, and
+        # EFPGA_CHIP in the environment makes it a chip (`mosaic efpga harden`).
+        "cmd": ["bash", "flow/librelane/scripts/efpga_harden.sh"],
+        "marker": r"^TB PASS block=",
+        "description": "SoC with the eFPGA macro hardened as a block or chip, timed, netlist simulated",
+        "effect": "execute",
+        "cost": "hours",
+        "scopes": ["physical"],
+        "approval": True,
+        "evidence": False,
+        "timeout": 20 * 3600,     # chip: 9 h layout, 4 h 15 bench, measured
     },
     "pytest": {
         "cmd": ["python3", "-m", "pytest", "test/test_mosaic_gen", "-q"],
@@ -572,6 +614,9 @@ class FlowRunner:
             metrics.update(_parse_cocotb_result(combined_output))
 
         metrics.update(_parse_make_output(combined_output))
+        if spec.get("marker"):
+            metrics["marker_found"] = bool(
+                re.search(spec["marker"], combined_output, re.M))
 
         report = RunReport(
             skill="flow-runner",
@@ -593,6 +638,8 @@ class FlowRunner:
             ok = ok and bool(metrics["exit_success"])
         if "all_pass" in metrics:
             ok = ok and bool(metrics["all_pass"])
+        if "marker_found" in metrics:
+            ok = ok and metrics["marker_found"]
 
         # Fail-closed evidence gate: a flow that declares
         # required evidence and does not produce it did NOT pass — the
