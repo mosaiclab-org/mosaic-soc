@@ -51,7 +51,7 @@ of the whole SoC inside X-HEEP's test harness, and runs it.
 | `run_generic.sh` | `tb-soc-generic` | Works for any configuration. Reads the generated `boot_images.json`, builds one liveness image per boot slot, wakes every worker through the TDU, and prints `EXIT SUCCESS` only after every configured hart has written its own value `hart + 1` to its sentinel word. |
 | `run.sh` | `tb-soc-wake` | The three-hart wake demonstration: the `titan` boots from the boot ROM, wakes two workers through the TDU, each worker runs its own program and reports. |
 | `run_titan.sh` | `tb-soc-titan` | Four `titan` harts as a symmetric multiprocessor running one program that branches on the hart identifier. |
-| `run_fw.sh` | `tb-soc-fw` | The deployable firmware image on the default seven-hart design, loaded only through the SPI flash model: boot ROM hand-off, execution in place, worker image copy with checksum, TDU dispatch. With `EFPGA_DESIGN=<design>.v`, on a design with `soc.efpga`, the user design compiled for the fabric and loaded at cold boot, and with `EFPGA_TEST=<test>.c` the user's C check of it; with `WARM_REBOOTS=1` again after a reset that keeps power, through its unload (sweep step `efpga_design`, with `tb/efpga/shell_regs.v` and `shell_regs_test.c`, and without a reboot on the LOG and FlooNoC buses with a SERV hart 0 and on the 8x8 preset, `efpga_log`, `efpga_floonoc`, `efpga_serv` and `efpga_medium`; [efpga.md](efpga.md#a-users-design)); with `tb/efpga/task_count.v` and `task_count_test.c`, tasks given to the fabric through the TDU (`efpga_task`, [efpga.md](efpga.md#as-a-worker-of-the-tdu)). |
+| `run_fw.sh` | `tb-soc-fw` | The deployable firmware image on the default seven-hart design, loaded only through the SPI flash model: boot ROM hand-off, execution in place, worker image copy with checksum, TDU dispatch. With `EFPGA_DESIGN=<design>.v`, on a design with `soc.efpga`, the user design compiled for the fabric and loaded at cold boot, and with `EFPGA_TEST=<test>.c` the user's C check of it; with `WARM_REBOOTS=1` again after a reset that keeps power, through its unload (sweep step `efpga_design`, with `tb/efpga/shell_regs.v` and `shell_regs_test.c`, and without a reboot on the LOG and FlooNoC buses with a SERV hart 0, `efpga_log`, `efpga_floonoc` and `efpga_serv`; on the 8x8 preset with `shell_regs16.v` and `shell_regs16_test.c`, on its 16 pads, `efpga_medium`; [efpga.md](efpga.md#a-users-design)); with `tb/efpga/task_count.v` and `task_count_test.c`, tasks given to the fabric through the TDU (`efpga_task`, [efpga.md](efpga.md#as-a-worker-of-the-tdu)); with `tb/efpga/irq_job.v` and `irq_job_test.c`, the design's interrupt through the PLIC, which wakes TITAN from `wfi` (`efpga_irq`, [efpga.md](efpga.md#the-designs-interrupt)). |
 | `run_uart.sh` | (sweep only) | The UART of a design whose only peripheral is the UART. |
 | `run_efpga.sh` | (sweep only) | The wake-demonstration SoC generated with `soc.efpga`: hart 0 loads a bitstream through the wrapper's registers, uses the user design in its window, unloads it and loads it again; then the production firmware boots from flash past a stream its loader refuses, and into a user's check that must report its value. Seven firmware runs, five of which must fail with a named exit value ([efpga.md](efpga.md)). |
 
@@ -64,7 +64,7 @@ MOSAIC_CFG=configs/mosaic_picorv32.yaml tb/mosaic_soc/run_generic.sh
 ./mosaic flow-runner run tb-soc-generic    --config configs/mosaic_picorv32.yaml
 ```
 
-`./mosaic flow-runner list` prints all 24 registered flows. A flow run outside a
+`./mosaic flow-runner list` prints all 25 registered flows. A flow run outside a
 Nix shell enters `nix develop .#sim` by itself, except the hardening flows, the
 Python suite and gate-level simulation.
 
@@ -72,9 +72,9 @@ Python suite and gate-level simulation.
 
 `scripts/run_sweep.sh` runs every suite in sequence: the Python suite, the
 `tb-matrix` validation tier, the subsystem benches, the wrapper benches, the
-thirteen eFPGA steps, the wake demonstration on each fabric and for each wrapped
+fourteen eFPGA steps, the wake demonstration on each fabric and for each wrapped
 core, the multiprocessor demonstration on each fabric, the firmware run, and
-the Block A checks including gate-level simulation. It has 52 steps. Six of
+the Block A checks including gate-level simulation. It has 53 steps. Six of
 them run only when named. `efpga_netlist` hardens the fabric of `small`, times
 it and the bench designs at nine corners and simulates its netlist, about 4
 hours. `efpga_diff_netlist`, after it, checks the example designs against their
@@ -92,7 +92,9 @@ it runs at the least division of the fabric's clock it passes at, runs a chain
 of 24 LUTs that needs more than four cycles, and requires a design too slow at
 32 MHz with one cycle in four to be refused, about an hour. Each
 step has a success marker that must
-appear in its log, and the script exits non-zero if any step fails.
+appear in its log, and the script exits non-zero if any step fails. A step whose
+input is not in this checkout exits 77 and is reported as `SKIP`, never as a
+pass: `gls_blocka` does when Block A's run holds no netlist, as in a clone.
 
 ```bash
 scripts/run_sweep.sh --list                 # print the step names
@@ -114,6 +116,64 @@ matches the current sources (a change to the generator or under `flow/` moves
 them); before 2026-11-27 the steps stopped at once with `no bundle of
 configs/mosaic_block_efpga.yaml for these sources`. `./mosaic efpga harden` runs
 the same script after `./mosaic flow-preflight efpga`'s checks.
+
+### Every night
+
+`scripts/nightly.sh` runs the sweep's default steps once a night, from a
+systemd user timer, in its own unit:
+
+```bash
+scripts/nightly.sh install           # the timer, every night at 02:30
+scripts/nightly.sh status            # the timer, a run in progress, the last nights
+scripts/nightly.sh run [--only RE]   # one guarded sweep now
+scripts/nightly.sh units             # the unit files install writes
+scripts/nightly.sh uninstall         # the timer; build/nightly/ stays
+```
+
+Each night writes `build/nightly/<date>_<time>/`: the sweep's logs and
+`results.tsv`, and a `REPORT` whose first line is the verdict (`NIGHTLY PASS`,
+`FAIL`, `SKIPPED` or `STOPPED`, followed by the steps the sweep skipped).
+A skipped step neither passes nor fails. The `REPORT` also lists the steps that passed
+the previous night and fail now, and those fixed since. It names the commit
+and how many files were uncommitted, because the sweep tests the tree as it
+is. It also names any file that changed while the sweep ran.
+`build/nightly/latest` is the last night, `history.tsv` one line per night,
+and a failure or a stop sends a desktop notification. Fourteen nights are
+kept.
+
+The machine is the one people work on, so the sweep stays out of their way:
+
+| Guard | What it does |
+|---|---|
+| Before it starts | it does not start while a sweep, a simulator, a synthesis, nextpnr or a physical flow runs, or with under 8 GiB of memory and swap or 20 GiB of disk free |
+| While it runs | it stops, keeping the steps it ran, when OpenROAD, KLayout, Magic, Netgen or another sweep starts outside its unit, when memory and swap fall under 2 GiB, or after 6 hours (the first full pass, 2026-11-30, took 4 h 53 min, of which `efpga_medium` took 2 h 4 min); the unit's cgroup ends every process it started |
+| Priority | nice 19, idle I/O, `OOMScoreAdjust=1000`: a shortage kills the sweep first |
+| PDKs | `PDK_ROOT` and `PDK` are unset; the opt-in steps never run |
+| Where it writes | `build/nightly/` and the build directories the steps always use |
+
+A user timer runs while its user is logged in (`loginctl enable-linger` makes
+it run without a login), and a night the machine is off or asleep is not made
+up at boot. On 2026-11-28, `run` passed six steps in 9 minutes. Every
+process of the unit ran at nice 19 and idle I/O with an OOM score of 1000,
+and none had `PDK_ROOT`. It refused to start while a process named `yosys`
+ran, and stopped 18 s after one named `klayout` started, leaving no process
+in its cgroup.
+
+The first night, 2026-11-29, ran the 47 default steps in 268 minutes:
+41 passed, and 6 failed. None of the six failures was in a design:
+
+- Four FlooNoC steps: the `.venv` numpy could not load `libstdc++`.
+  Since then the sim shell gives `floogen` the libraries in `MOSAIC_FLOOGEN_LIBS`.
+- `idma_cocotb`: the bench read two generated packages from places in the
+  tree that no generator writes any more. It now generates them itself.
+  Its build then took 3 h 44 min. Nearly all of that went on one 4,000-line
+  constructor that Verilator writes for cocotb, which nix's compiler wrapper
+  builds at `-O2`. At `-O0` the step takes 2 minutes.
+- `gls_blocka`: this checkout has no Block A netlist. That step is now a
+  `SKIP`.
+
+The second night, 2026-11-30, passed 46 steps and skipped `gls_blocka`, in
+293 minutes. `idma_cocotb` took 118 s.
 
 ## tb-matrix: coverage of the design space
 
@@ -160,7 +220,9 @@ GLS_RUN=flow/librelane/experimental/runs/<tag> tb/gls/run_gls.sh
 
 It needs the run's `final/` netlist and the PDK clone, neither of which is in
 version control, so it can be run only after a hardening run on the same
-machine.
+machine. Without `GLS_RUN` it reads Block A's run, of which this repository
+holds only `final/metrics.json`; it then exits 77, which the sweep reports as
+`SKIP`.
 
 What it does and does not establish:
 

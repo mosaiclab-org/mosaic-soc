@@ -6,6 +6,7 @@
                                      shell's ports, and a check that passes
     mosaic efpga check <design.v>    a user's design against itself on the fabric,
                                      in minutes, with no test of its own
+    mosaic efpga prove <design.v>    the same proved, for every input in every cycle
     mosaic efpga run <design.v>      a user's design in the SoC's fabric, simulated;
                                      with --macro (and --layout) timed first
     mosaic efpga macro               the fabric hardened and stitched into a macro
@@ -87,7 +88,8 @@ def new_design(name: str, directory: str = ".") -> SkillResult:
     design.write_text(
         f"// {name}: written by ./mosaic efpga new from tb/efpga/shell_regs.v\n"
         "// (Apache-2.0 WITH SHL-2.1). The shell's TDU ports, task_valid, task_id,\n"
-        "// task_done and task_result, are in docs/efpga.md; tb/efpga/task_count.v uses them.\n"
+        "// task_done and task_result, and its interrupt, irq, are in docs/efpga.md;\n"
+        "// tb/efpga/task_count.v and tb/efpga/irq_job.v use them.\n"
         + body)
     test.write_text(
         f"// The check of {name}.v that TITAN runs once the design is loaded:\n"
@@ -102,6 +104,13 @@ def new_design(name: str, directory: str = ".") -> SkillResult:
                            "about 10 minutes")})
 
 
+def _designs_refused(designs: List[str], preset: str) -> List[str]:
+    errors = [f"no design at {d}" for d in designs if not Path(d).is_file()]
+    if not (REPO_ROOT / "configs/efpga" / f"{preset}.csv").is_file():
+        errors.append(f"no preset {preset} in configs/efpga/")
+    return errors
+
+
 def check_designs(designs: List[str], *, preset: str = "small",
                   macro: Optional[str] = None, runner: Optional[FlowRunner] = None,
                   on_output: Optional[Callable[[str], None]] = None) -> SkillResult:
@@ -109,9 +118,7 @@ def check_designs(designs: List[str], *, preset: str = "small",
     it get the same random stimulus, and every output it has must agree in
     every cycle; with --macro, on the hardened fabric's netlist."""
     designs, macro = [str(user_path(d)) for d in designs], _abs(macro)
-    errors = [f"no design at {d}" for d in designs if not Path(d).is_file()]
-    if not (REPO_ROOT / "configs/efpga" / f"{preset}.csv").is_file():
-        errors.append(f"no preset {preset} in configs/efpga/")
+    errors = _designs_refused(designs, preset)
     rep = Preflight(stage="efpga")
     if macro:
         check_efpga_macro(Path(macro).resolve(), rep, current=False)
@@ -126,6 +133,20 @@ def check_designs(designs: List[str], *, preset: str = "small",
         env["EFPGA_NETLIST"] = _abs(macro)
     return (runner or FlowRunner()).run("efpga-diff", extra_args=[_abs(d) for d in designs],
                                         env=env, on_output=on_output)
+
+
+def prove_designs(designs: List[str], *, preset: str = "small",
+                  runner: Optional[FlowRunner] = None,
+                  on_output: Optional[Callable[[str], None]] = None) -> SkillResult:
+    """tb/efpga/run_equiv.sh: each design's RTL and the fabric configured with
+    it proved equal for every input in every cycle (ABC's pdr and dprove), and
+    a negative control of each that must give a counterexample."""
+    designs = [str(user_path(d)) for d in designs]
+    errors = _designs_refused(designs, preset)
+    if errors:
+        return _refused("refused before running", errors)
+    return (runner or FlowRunner()).run("efpga-equiv", extra_args=designs,
+                                        env={"EFPGA_PRESET": preset}, on_output=on_output)
 
 
 def run_design(design: str, *, config: str = DEFAULT_CONFIG,
