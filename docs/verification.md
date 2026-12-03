@@ -24,7 +24,7 @@ when the process exits 0.
 
 | Directory | What is tested | Simulator | Entry point |
 |---|---|---|---|
-| `hw/tdu/tb/` | the TDU and the CLINT alone, at register level | Verilator | testbench sources `tdu_tb.sv`, `mosaic_clint_tb.sv` |
+| `hw/tdu/tb/` | the TDU and the CLINT alone, at register level | Verilator | `hw/tdu/tb/run.sh` runs `tdu_tb.sv` and `tdu_corner_tb.sv`; `mosaic_clint_tb.sv` is a source only |
 | `tb/tdu/soc/` | the TDU at its SoC address, through the always-on peripheral bus tap | cocotb + Verilator | `tb/tdu/soc/cocotb/run.sh` |
 | `tb/idma/` | the iDMA wrapper: 1D, 2D and 3D copies, stream ownership, interrupt | cocotb + Verilator | `tb/idma/cocotb/run.sh` |
 | `tb/log_xbar/` | the logarithmic bus fabric | Verilator | `tb/log_xbar/run.sh` |
