@@ -18,6 +18,10 @@ OBI  := $(REPO)/hw/vendor/pulp_platform/obi
 DMA  := $(REPO)/hw/vendor/xheep/dma/rtl
 PRIM := $(REPO)/hw/vendor/lowrisc/opentitan/hw/ip/prim/rtl
 TB   := $(REPO)/tb/idma
+# mosaic_soc_pkg.sv and dma_reg_pkg.sv are generated: run.sh renders mosaic.yaml,
+# runs regtool on its dma.hjson, and passes both locations.
+MOSAIC_GENERATED_ROOT ?= $(REPO)/build/mosaic/INVALID-MANIFEST-NOT-SUPPLIED/generated
+DMA_REG_DIR ?= $(DMA)
 
 # Packages first (declaration order), then RTL + tb.
 VERILOG_SOURCES = \
@@ -27,8 +31,8 @@ VERILOG_SOURCES = \
   $(INC)/reg_pkg.sv \
   $(INC)/fifo_pkg.sv \
   $(INC)/addr_map_rule_pkg.sv \
-  $(INC)/mosaic_soc_pkg.sv \
-  $(DMA)/dma_reg_pkg.sv \
+  $(MOSAIC_GENERATED_ROOT)/hw/mosaic_soc/include/mosaic_soc_pkg.sv \
+  $(DMA_REG_DIR)/dma_reg_pkg.sv \
   $(IDMA)/rtl/idma_reg32_3d_reg_pkg.sv \
   $(IDMA)/rtl/idma_pkg.sv \
   $(IDMA)/rtl/idma_reg_top.sv \
@@ -49,6 +53,6 @@ COMPILE_ARGS += -I$(CC)/include -I$(AXI)/include -I$(RI)/include -I$(INC)
 COMPILE_ARGS += -I$(IDMA)/rtl/include -I$(OBI)/include -I$(PRIM)
 COMPILE_ARGS += -y $(IDMA)/rtl -y $(IDMA)/rtl/backend -y $(IDMA)/rtl/midend
 COMPILE_ARGS += -y $(IDMA)/rtl/frontend -y $(CC)/src -y $(AXI)/src -y $(RI)/src
-COMPILE_ARGS += -y $(PRIM) -y $(INC) -y $(DMA) -y $(TB)
+COMPILE_ARGS += -y $(PRIM) -y $(INC) -y $(DMA) -y $(DMA_REG_DIR) -y $(TB)
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
