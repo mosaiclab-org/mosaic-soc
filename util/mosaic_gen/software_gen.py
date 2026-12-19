@@ -40,11 +40,13 @@ try:
         CORE_SPECS, EFPGA_WINDOW_BASE, EFPGA_WINDOW_SIZE, expanded_user_peripherals,
         resolved_capabilities,
     )
+    from . import efpga_fabric
 except ImportError:  # Direct execution from util/mosaic_gen.
     from core_registry import (
         CORE_SPECS, EFPGA_WINDOW_BASE, EFPGA_WINDOW_SIZE, expanded_user_peripherals,
         resolved_capabilities,
     )
+    import efpga_fabric
 
 if TYPE_CHECKING:
     try:
@@ -745,6 +747,20 @@ def _memory_map_header(
         if cfg.scheduler.tdu:
             # The fabric is the TDU's worker slot after the harts.
             lines.append(f"#define MOSAIC_EFPGA_TDU_SLOT {len(cfg.harts)}u")
+        if len(cfg.efpgas) > 1:
+            # A soc.efpga list (docs/design-notes/efpga_multi_fabric_design.md):
+            # fabric k's registers and window STRIDE after k-1's, its PLIC
+            # source and TDU slot k after fabric 0's, and its pads. efpga.h
+            # takes one fabric when these are not defined.
+            from efpga_gen import efpga_pads
+            pads = [efpga_pads(f) for f in cfg.efpgas]
+            firsts = [sum(pads[:k]) for k in range(len(pads))]
+            lines.extend([
+                f"#define MOSAIC_EFPGA_COUNT {len(cfg.efpgas)}u",
+                f"#define MOSAIC_EFPGA_STRIDE {_hex32(EFPGA_WINDOW_SIZE)}u",
+                "#define MOSAIC_EFPGA_FIRST_PADS {" + ", ".join(f"{p}u" for p in firsts) + "}",
+                "#define MOSAIC_EFPGA_PAD_COUNTS {" + ", ".join(f"{p}u" for p in pads) + "}",
+            ])
     if efpga_pad_mux:
         # efpga_pad_mux(): pad_control's register of each of the fabric's pads,
         # and the value that gives the pad to the fabric (0: to the GPIO).
@@ -1579,11 +1595,15 @@ def _boot_manifest(
     }
     if getattr(cfg, "efpga", None):
         # Where pack_flash.py's bitstream entry goes (hw/efpga/mosaic_efpga.sv).
+        fabric = ({"preset": cfg.efpga["preset"]} if "preset" in cfg.efpga
+                  else {"custom": efpga_fabric.fabric_of(cfg.efpga)[1]})
         manifest["efpga"] = {
-            "preset": cfg.efpga["preset"],
+            **fabric,
             "registers": _hex32(AO_PERIPHERAL_BASE + EFPGA_OFFSET),
             "window": _hex32(EFPGA_WINDOW_BASE),
         }
+        if len(cfg.efpgas) > 1:  # fabric k's registers: registers + k * stride
+            manifest["efpga"].update(count=len(cfg.efpgas), stride=_hex32(EFPGA_WINDOW_SIZE))
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
     manifest["topology_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
     return manifest

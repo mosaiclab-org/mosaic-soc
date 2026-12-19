@@ -66,7 +66,8 @@ mosaic_need_riscv_tc() {
 # EFPGA_DESIGN of run_fw.sh and run_generic.sh, with the bundle's generated root
 # in $1 and a log in $2: the design compiled for the bundle's fabric
 # (efpga_gen.py --shell, in `nix develop .#efpga`, entered here) into
-# $1/efpga_design, then timed, since nextpnr places it without knowing the
+# $1/efpga_design, with each design of EFPGA_MORE (absolute paths, one run of
+# the tools), then timed, since nextpnr places it without knowing the
 # fabric's timing (docs/efpga.md). EFPGA_MACRO=<the --out of efpga_gen.py
 # --stitch> is that fabric hardened, and efpga_timing.py refuses another;
 # EFPGA_VIEWS=<the final views of this SoC hardened with it> has the wrapper's
@@ -78,8 +79,57 @@ mosaic_need_riscv_tc() {
 # the 16 of CLKDIV). A design that fails at its N is refused. EFPGA_DIV is
 # then that N, which the firmware sets before it loads the design (with no
 # EFPGA_MACRO, what was asked, if anything: the reset value is 4).
+# EFPGA_DELAYS=<the --out of efpga_gen.py --delays> has nextpnr place and
+# route by that hardened fabric's pip delays at the slow corner, and print its
+# estimate of the design's clock: a guide, which the STA above confirms or not.
 # EFPGA_TIMING says, for the result line, how the design was timed, or that
 # it was not.
+# Several fabrics (a soc.efpga list, generated into efpga_0, efpga_1, ...):
+# EFPGA_DESIGN has a design per fabric, in order, - for none, and EFPGA_MORE
+# <design>@K is for fabric K. The designs of fabric K are compiled for it
+# into efpga_design_K. Nothing is timed (no EFPGA_MACRO, EFPGA_DELAYS or
+# EFPGA_DIV): every fabric runs at the reset clock. Two designs of different
+# fabrics with one tag and different unload streams are refused
+# (efpga_gen.shared_tags).
+mosaic_efpga_designs() {
+  local root="$1" log="$2" n k m compiled= designs
+  read -ra designs <<< "$EFPGA_DESIGN"
+  n=$(find "$root" -maxdepth 1 -name 'efpga_[0-9]*' -type d | wc -l)
+  [ -z "${EFPGA_MACRO:-}${EFPGA_DELAYS:-}${EFPGA_DIV:-}" ] \
+      || { echo "$MOSAIC_CFG has $n eFPGA fabrics: EFPGA_MACRO, EFPGA_DELAYS and EFPGA_DIV are for one"; return 1; }
+  [ "${#designs[@]}" -eq "$n" ] \
+      || { echo "EFPGA_DESIGN: ${#designs[@]} designs for $n eFPGA fabrics (- for none)"; return 1; }
+  for m in ${EFPGA_MORE:-}; do
+    [[ "${m##*@}" =~ ^[0-9]+$ ]] && [ "${m##*@}" -lt "$n" ] \
+        || { echo "EFPGA_MORE: $m: $MOSAIC_CFG has fabrics 0 to $((n - 1))"; return 1; }
+  done
+  for ((k = 0; k < n; k++)); do
+    local gen=(python3 util/mosaic_gen/efpga_gen.py --fabric "$root/efpga_$k" --out "$root/efpga_design_$k")
+    [ "${designs[k]}" = - ] || gen+=(--shell "${designs[k]}")
+    for m in ${EFPGA_MORE:-}; do [ "${m##*@}" != "$k" ] || gen+=(--shell "${m%@*}"); done
+    [ "${#gen[@]}" -gt 6 ] || continue
+    echo "###       compiling ${gen[*]:6} for eFPGA $k ..." | sed 's/--shell //g'
+    if command -v FABulous >/dev/null; then
+      "${gen[@]}"
+    else
+      nix develop "$REPO#efpga" --option warn-dirty false --command "${gen[@]}"
+    fi > "${log%.log}-$k.log" 2>&1 || { sed -n '/^ERROR: /,$p' "${log%.log}-$k.log" | head -n 20; echo "eFPGA compilation failed — see ${log%.log}-$k.log"; return 1; }
+    sed -n 's/^efpga_gen: \(.* logic cells.*\)$/###       \1/p' "${log%.log}-$k.log"
+    compiled+=" $k"
+  done
+  "$PY" -c 'import json, sys
+from pathlib import Path
+sys.path.insert(0, "util/mosaic_gen")
+from efpga_gen import shared_tags
+root, n, compiled = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3].split()
+found = shared_tags([json.loads((root / f"efpga_design_{k}" / "manifest.json").read_text())
+                     if str(k) in compiled else None for k in range(n)])
+print("".join(f"EFPGA_DESIGN: {f}: an unload written to the wrong fabric would pass its tag check; "
+              "change one design\n" for f in found), end="")
+sys.exit(1 if found else 0)' "$root" "$n" "$compiled" || return 1
+  EFPGA_TIMING="not timed (several fabrics, each at the reset clock, one cycle in 4)"
+}
+
 mosaic_efpga_design() {
   local root="$1" log="$2" name cfg period top sta window line div least rc errors
   name="$(basename "${EFPGA_DESIGN%.*}")"
@@ -87,16 +137,27 @@ mosaic_efpga_design() {
     [1-9]|1[0-6]) ;;
     *) echo "EFPGA_DIV=$EFPGA_DIV: the fabric's clock is one cycle in 1 to 16"; return 1 ;;
   esac
-  echo "###       compiling $EFPGA_DESIGN for the eFPGA ..."
+  if [ -d "$root/efpga_0" ]; then mosaic_efpga_designs "$root" "$log"; return; fi
+  echo "###       compiling $EFPGA_DESIGN${EFPGA_MORE:+ $(echo ${EFPGA_MORE//@0/})} for the eFPGA ..."
   [ -f "$root/efpga/manifest.json" ] || { echo "$MOSAIC_CFG has no eFPGA (soc.efpga)"; return 1; }
+  if [ -n "${EFPGA_MACRO:-}${EFPGA_DELAYS:-}" ] && [ -f "$root/efpga_custom.csv" ]; then
+    echo "$MOSAIC_CFG: a custom fabric has no hardened tiles yet, so no EFPGA_MACRO or EFPGA_DELAYS"
+    return 1
+  fi
   local gen=(python3 util/mosaic_gen/efpga_gen.py --fabric "$root/efpga" --out "$root/efpga_design"
-             --shell "$EFPGA_DESIGN")
+             --shell "$EFPGA_DESIGN") more
+  for more in ${EFPGA_MORE:-}; do  # <design>@<fabric> (run_fw.sh)
+    [ "${more##*@}" = 0 ] || [ "$more" = "${more%@*}" ] \
+        || { echo "EFPGA_MORE: $more: $MOSAIC_CFG has one eFPGA, fabric 0"; return 1; }
+    gen+=(--shell "${more%@*}")
+  done
+  [ -z "${EFPGA_DELAYS:-}" ] || gen+=(--timed "$EFPGA_DELAYS")
   if command -v FABulous >/dev/null; then
     "${gen[@]}"
   else
     nix develop "$REPO#efpga" --option warn-dirty false --command "${gen[@]}"
   fi > "$log" 2>&1 || { sed -n '/^ERROR: /,$p' "$log" | head -n 20; echo "eFPGA compilation failed — see $log"; return 1; }
-  sed -n 's/^efpga_gen: \(.* logic cells\)$/###       \1/p' "$log"
+  sed -n 's/^efpga_gen: \(.* logic cells.*\|.* estimated at .*\)$/###       \1/p' "$log"
   if [ -z "${EFPGA_MACRO:-}" ]; then
     EFPGA_TIMING="not timed (no EFPGA_MACRO)${EFPGA_DIV:+, one cycle in $EFPGA_DIV}"
     return 0
@@ -151,6 +212,18 @@ sys.exit(1 if rep.blocking else 0)' "$EFPGA_MACRO" "$EFPGA_VIEWS" || return 1
   EFPGA_TIMING="timed at nine corners, $period ns, one cycle in $div, the window $window:"
   EFPGA_TIMING+=" setup $(sed -E 's/.* setup_ns=([^ ]+) .*/\1/' <<< "$line") ns,"
   EFPGA_TIMING+=" hold $(sed -E 's/.* hold_ns=([^ ]+) .*/\1/' <<< "$line") ns"
+  # The estimate against the STA, between flip-flops at the slow corner, the
+  # only paths nextpnr times: the estimate must not be the faster.
+  local estimated measured
+  estimated="$(sed -n "s/^efpga_gen: $name estimated at .* (\([0-9.]*\) ns) at .*/\1/p" "$log")"
+  measured="$(awk -F'\t' -v cycle="$div" -v period="$period" '$1 == "max_ss_125C_4v50" &&
+      $2 == "reg2reg" && $3 == "setup" { printf "%.1f", cycle * period - $6 }' "${errors%/*}/summary.tsv")"
+  if [ -n "$estimated" ] && [ -n "$measured" ]; then
+    EFPGA_TIMING+="; between flip-flops at ss, nextpnr estimated $estimated ns and the STA measured $measured ns"
+    awk -v e="$estimated" -v m="$measured" 'BEGIN { exit !(e < m) }' \
+      && echo "### WARNING: nextpnr's estimate of $name, $estimated ns, is faster than the STA's $measured ns"
+  fi
+  return 0
 }
 
 # The Mako templates mcu_gen renders, one path per line. The runners share this

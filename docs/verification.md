@@ -38,7 +38,7 @@ that test.
 | UART | `uart_bringup_blocka` | On Block A only: polled transmit, and receive through the internal loopback. The receive pin and the interrupts are not tested. |
 | iDMA | `idma_cocotb` | Copies as a block against a testbench memory. No program drives it in the complete SoC. |
 | eFPGA fabric, alone | `efpga_fabric` | A fabric of 64 LUT4 is configured with the real bitstream of an 8-bit counter and matches the counter's RTL for 600 cycles, in Icarus and in Verilator; in each simulator six faulty configurations must each fail for the reason expected of it. See [efpga.md](efpga.md). |
-| eFPGA fabric as a bus peripheral and a worker | `efpga_wrapper`, `efpga_powerup`, `efpga_diff`, `efpga_equiv`, `efpga_soc`, `efpga_design`, `efpga_log`, `efpga_floonoc`, `efpga_serv`, `efpga_medium`, `efpga_task`, `efpga_irq`, `efpga_blocka`, `efpga_synth` | Loading, unloading, isolation, the bus timeout, tasks from the TDU and the design's interrupt, in the wrapper alone and in the complete SoC. Any user design can be checked against its own RTL, and proved equal to it. What each step shows is in [status.md](status.md#what-is-proven-and-how). |
+| eFPGA fabric as a bus peripheral and a worker | `efpga_wrapper`, `efpga_powerup`, `efpga_diff`, `efpga_equiv`, `efpga_soc`, `efpga_design`, `efpga_log`, `efpga_floonoc`, `efpga_serv`, `efpga_medium`, `efpga_task`, `efpga_irq`, `efpga_blocka`, `efpga_synth`, `efpga_custom` | Loading, unloading, isolation, the bus timeout, tasks from the TDU and the design's interrupt, in the wrapper alone and in the complete SoC. Any user design can be checked against its own RTL, and proved equal to it. What each step shows is in [status.md](status.md#what-is-proven-and-how). |
 
 What has no test yet is listed under
 [Known defects and gaps](status.md#known-defects-and-gaps), and the tests to
@@ -73,7 +73,7 @@ of the whole SoC inside X-HEEP's test harness, and runs it.
 | `run_generic.sh` | `tb-soc-generic` | Works for any configuration. Reads the generated `boot_images.json`, builds one liveness image per boot slot, wakes every worker through the TDU, and prints `EXIT SUCCESS` only after every configured hart has written its own value `hart + 1` to its sentinel word. |
 | `run.sh` | `tb-soc-wake` | The three-hart wake demonstration: the `titan` boots from the boot ROM, wakes two workers through the TDU, each worker runs its own program and reports. |
 | `run_titan.sh` | `tb-soc-titan` | Four `titan` harts as a symmetric multiprocessor running one program that branches on the hart identifier. |
-| `run_fw.sh` | `tb-soc-fw` | The deployable firmware image on the default seven-hart design, loaded only through the SPI flash model: boot ROM hand-off, execution in place, worker image copy with checksum, TDU dispatch. With `EFPGA_DESIGN=<design>.v`, on a design with `soc.efpga`, the user design compiled for the fabric and loaded at cold boot, and with `EFPGA_TEST=<test>.c` the user's C check of it; with `WARM_REBOOTS=1` again after a reset that keeps power, through its unload (sweep step `efpga_design`, with `tb/efpga/shell_regs.v` and `shell_regs_test.c`, and without a reboot on the LOG and FlooNoC buses with a SERV hart 0, `efpga_log`, `efpga_floonoc` and `efpga_serv`; on the 8x8 preset with `shell_regs16.v` and `shell_regs16_test.c`, on its 16 pads, `efpga_medium`; [efpga.md](efpga.md#a-users-design)); with `tb/efpga/task_count.v` and `task_count_test.c`, tasks given to the fabric through the TDU (`efpga_task`, [efpga.md](efpga.md#as-a-worker-of-the-tdu)); with `tb/efpga/irq_job.v` and `irq_job_test.c`, the design's interrupt through the PLIC, which wakes TITAN from `wfi` (`efpga_irq`, [efpga.md](efpga.md#the-designs-interrupt)). |
+| `run_fw.sh` | `tb-soc-fw` | The deployable firmware image on the default seven-hart design, loaded only through the SPI flash model: boot ROM hand-off, execution in place, worker image copy with checksum, TDU dispatch. With `EFPGA_DESIGN=<design>.v`, on a design with `soc.efpga`, the user design compiled for the fabric and loaded at cold boot, and with `EFPGA_TEST=<test>.c` the user's C check of it; with `WARM_REBOOTS=1` again after a reset that keeps power, through its unload (sweep step `efpga_design`, with `tb/efpga/shell_regs.v` and `shell_regs_test.c`, and without a reboot on the LOG and FlooNoC buses with a SERV hart 0, `efpga_log`, `efpga_floonoc` and `efpga_serv`; on the 8x8 preset with `shell_regs16.v` and `shell_regs16_test.c`, on its 16 pads, `efpga_medium`; [efpga.md](efpga.md#a-users-design)); with `EFPGA_MORE=<design>.v ...`, more designs whose streams the check holds in flash, and loads at run time (`efpga_swap`, `shell_regs.v` swapped for `tb/efpga/alu_regs.v` and back by `swap_test.c`, with one warm reboot); with `tb/efpga/task_count.v` and `task_count_test.c`, tasks given to the fabric through the TDU (`efpga_task`, [efpga.md](efpga.md#as-a-worker-of-the-tdu)); with `tb/efpga/irq_job.v` and `irq_job_test.c`, the design's interrupt through the PLIC, which wakes TITAN from `wfi` (`efpga_irq`, [efpga.md](efpga.md#the-designs-interrupt)). |
 | `run_uart.sh` | (sweep only) | The UART of a design whose only peripheral is the UART. |
 | `run_efpga.sh` | (sweep only) | The wake-demonstration SoC generated with `soc.efpga`: hart 0 loads a bitstream through the wrapper's registers, uses the user design in its window, unloads it and loads it again; then the production firmware boots from flash past a stream its loader refuses, and into a user's check that must report its value. Seven firmware runs, five of which must fail with a named exit value ([efpga.md](efpga.md)). |
 
@@ -94,9 +94,9 @@ Python suite and gate-level simulation.
 
 `scripts/run_sweep.sh` runs every suite in sequence: the Python suite, the
 `tb-matrix` validation tier, the subsystem benches, the wrapper benches, the
-fourteen eFPGA steps, the wake demonstration on each fabric and for each wrapped
+27 eFPGA steps, the wake demonstration on each fabric and for each wrapped
 core, the multiprocessor demonstration on each fabric, the firmware run, and
-the Block A checks including gate-level simulation. It has 53 steps. Six of
+the Block A checks including gate-level simulation. It has 60 steps. Ten of
 them run only when named. `efpga_netlist` hardens the fabric of `small`, times
 it and the bench designs at nine corners and simulates its netlist, about 4
 hours. `efpga_diff_netlist`, after it, checks the example designs against their
@@ -112,7 +112,18 @@ about 9 hours, and the netlist bench 4 hours 15 minutes. `efpga_timed`, after `e
 one command on a user's design with that macro and layout, which times it before
 it runs at the least division of the fabric's clock it passes at, runs a chain
 of 24 LUTs that needs more than four cycles, and requires a design too slow at
-32 MHz with one cycle in four to be refused, about an hour. Each
+32 MHz with one cycle in four to be refused, about an hour. `efpga_delays`,
+after `efpga_netlist`, gives each pip of that macro its delay at the slow corner
+(`efpga_gen.py --delays`, about 7 minutes). It then runs `task_count` placed and
+routed by them, timed on the macro, in the demonstration SoC, and fails if
+nextpnr's estimate between flip-flops is faster than the STA's
+([efpga.md](efpga.md#delays-for-nextpnr)), about 70 minutes in all.
+`efpga_custom` checks the two designs that use the DSPs and the RegFiles of a
+[custom fabric](efpga.md#a-custom-fabric), and that `small` refuses both by
+naming the cell it lacks. `efpga_custom_nine`, run only when named, checks and
+proves all nine example designs on that fabric, about two hours, and
+`efpga_custom_soc`, also only when named, boots the SoC of
+`configs/mosaic_efpga_custom.yaml` with each of those two designs. Each
 step has a success marker that must
 appear in its log, and the script exits non-zero if any step fails. A step whose
 input is not in this checkout exits 77 and is reported as `SKIP`, never as a
@@ -125,13 +136,14 @@ scripts/run_sweep.sh --only efpga_netlist   # a step run only when named, in ful
 scripts/run_sweep.sh                        # everything else; logs under build/sweep/
 ```
 
-The gate-level step, `efpga_synth`, `efpga_netlist`, `efpga_block`, `efpga_block_soc`, `efpga_chip` and `efpga_timed` need the GF180MCU PDK
+The gate-level step, `efpga_synth`, `efpga_netlist`, `efpga_block`, `efpga_block_soc`, `efpga_chip`, `efpga_timed` and `efpga_delays` need the GF180MCU PDK
 clone on disk (`make -C flow/librelane clone-pdk`), the gate-level step also a
 hardened run; see below. The `efpga_*` steps enter `nix develop .#efpga` by themselves, and
 the first entry downloads its Python environment from PyPI
 ([reproducing.md](reproducing.md#the-efpga-shell)); `efpga_synth` also enters
 `nix develop .#physical`, `efpga_netlist` both `.#fabric` and `.#physical`, and
-`efpga_block`, `efpga_block_soc`, `efpga_chip` and `efpga_timed` `.#physical`.
+`efpga_block`, `efpga_block_soc`, `efpga_chip` and `efpga_timed` `.#physical`,
+and `efpga_delays` `.#fabric` and `.#physical`.
 `efpga_block_soc` and `efpga_chip` run `flow/librelane/scripts/efpga_harden.sh`,
 which generates the bundle of `configs/mosaic_block_efpga.yaml` first when none
 matches the current sources (a change to the generator or under `flow/` moves
@@ -168,7 +180,7 @@ The machine is the one people work on, so the sweep stays out of their way:
 | Guard | What it does |
 |---|---|
 | Before it starts | it does not start while a sweep, a simulator, a synthesis, nextpnr or a physical flow runs, or with under 8 GiB of memory and swap or 20 GiB of disk free |
-| While it runs | it stops, keeping the steps it ran, when OpenROAD, KLayout, Magic, Netgen or another sweep starts outside its unit, when memory and swap fall under 2 GiB, or after 6 hours (the first full pass, 2026-11-30, took 4 h 53 min, of which `efpga_medium` took 2 h 4 min); the unit's cgroup ends every process it started |
+| While it runs | it stops, keeping the steps it ran, when OpenROAD, KLayout, Magic, Netgen or another sweep starts outside its unit, when memory and swap fall under 2 GiB, or after 8 hours (the first full pass, 2026-11-30, took 4 h 53 min, of which `efpga_medium` took 2 h 4 min; the pass of 2026-12-17, with `efpga_swap` and `efpga_custom`, took 5 h 56 min); the unit's cgroup ends every process it started |
 | Priority | nice 19, idle I/O, `OOMScoreAdjust=1000`: a shortage kills the sweep first |
 | PDKs | `PDK_ROOT` and `PDK` are unset; the opt-in steps never run |
 | Where it writes | `build/nightly/` and the build directories the steps always use |

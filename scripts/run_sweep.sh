@@ -43,6 +43,10 @@ EXIT_OK='EXIT SUCCESS|RESULT: EXIT SUCCESS'
 #
 # The marker matters as much as the exit status: several of these scripts exit
 # 0 while printing a failure, so "did it exit 0" alone is not a pass.
+# The seven designs of the shell and the two that use a custom fabric's DSPs
+# and RegFiles (configs/mosaic_efpga_custom.yaml).
+EFPGA_NINE="$(echo tb/efpga/{shell_regs,task_count,long_chain,pad_dir,alu_regs,task_fsm,irq_job,mac_regs,mem_regs}.v)"
+
 STEPS=(
   "pytest|[0-9]+ passed|python3 -m pytest test/test_mosaic_gen -q"
   "tb_matrix_validate|report|./mosaic tb-matrix run --tier validate"
@@ -70,9 +74,16 @@ STEPS=(
   "efpga_log|^### RESULT: EXIT SUCCESS.* with shell_regs.v in its eFPGA, checked by shell_regs_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_demo_log.yaml EFPGA_DESIGN=tb/efpga/shell_regs.v EFPGA_TEST=tb/efpga/shell_regs_test.c tb/mosaic_soc/run_fw.sh"
   "efpga_floonoc|^### RESULT: EXIT SUCCESS.* with shell_regs.v in its eFPGA, checked by shell_regs_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_demo_floonoc.yaml EFPGA_DESIGN=tb/efpga/shell_regs.v EFPGA_TEST=tb/efpga/shell_regs_test.c tb/mosaic_soc/run_fw.sh"
   "efpga_serv|^### RESULT: EXIT SUCCESS.* with shell_regs.v in its eFPGA, checked by shell_regs_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_serv.yaml EFPGA_DESIGN=tb/efpga/shell_regs.v EFPGA_TEST=tb/efpga/shell_regs_test.c tb/mosaic_soc/run_fw.sh"
+  "efpga_swap|^### RESULT: EXIT SUCCESS.* with shell_regs.v in its eFPGA and alu_regs.v in flash, checked by swap_test.c, warm reboots: 1 |MOSAIC_CFG=configs/mosaic_efpga_demo.yaml EFPGA_DESIGN=tb/efpga/shell_regs.v EFPGA_MORE=tb/efpga/alu_regs.v EFPGA_TEST=tb/efpga/swap_test.c WARM_REBOOTS=1 tb/mosaic_soc/run_fw.sh"
   "efpga_medium|^### RESULT: EXIT SUCCESS.* with shell_regs16.v in its eFPGA, checked by shell_regs16_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_medium.yaml EFPGA_DESIGN=tb/efpga/shell_regs16.v EFPGA_TEST=tb/efpga/shell_regs16_test.c tb/mosaic_soc/run_fw.sh"
+  "efpga_custom| TB PASS diff=custom_[0-9a-f]{12} designs=mac_regs,mem_regs |./mosaic efpga check tb/efpga/mac_regs.v tb/efpga/mem_regs.v --config configs/mosaic_efpga_custom.yaml && grep -q 'mac_regs uses .* 4 of 4 DSPs' \"\$log\" && grep -q 'mem_regs uses .* 4 of 4 RegFiles' \"\$log\" && ! ./mosaic efpga check tb/efpga/mac_regs.v && grep -q 'needs 1 MULADD and the fabric has 0' \"\$log\" && ! ./mosaic efpga check tb/efpga/mem_regs.v && grep -q 'needs 4 RegFile_32x4 and the fabric has 0' \"\$log\""
+  "efpga_custom_nine| TB PASS equiv=custom_[0-9a-f]{12} designs=shell_regs,task_count,long_chain,pad_dir,alu_regs,task_fsm,irq_job,mac_regs,mem_regs |./mosaic efpga check $EFPGA_NINE --config configs/mosaic_efpga_custom.yaml && EQUIV_TIMEOUT=3600 ./mosaic efpga prove $EFPGA_NINE --config configs/mosaic_efpga_custom.yaml"
+  "efpga_custom_soc|^### RESULT: EXIT SUCCESS.* with mem_regs.v in its eFPGA, checked by mem_regs_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_custom.yaml EFPGA_DESIGN=tb/efpga/mac_regs.v EFPGA_TEST=tb/efpga/mac_regs_test.c tb/mosaic_soc/run_fw.sh && MOSAIC_CFG=configs/mosaic_efpga_custom.yaml EFPGA_DESIGN=tb/efpga/mem_regs.v EFPGA_TEST=tb/efpga/mem_regs_test.c tb/mosaic_soc/run_fw.sh"
   "efpga_task|^### RESULT: EXIT SUCCESS.* with task_count.v in its eFPGA, checked by task_count_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_demo.yaml EFPGA_DESIGN=tb/efpga/task_count.v EFPGA_TEST=tb/efpga/task_count_test.c tb/mosaic_soc/run_fw.sh"
   "efpga_irq|^### RESULT: EXIT SUCCESS.* with irq_job.v in its eFPGA, checked by irq_job_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_demo.yaml EFPGA_DESIGN=tb/efpga/irq_job.v EFPGA_TEST=tb/efpga/irq_job_test.c tb/mosaic_soc/run_fw.sh"
+  "efpga_multi|^### RESULT: EXIT SUCCESS.* with irq_job.v in eFPGA 0 and irq_job.v in eFPGA 1 .*checked by multi_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_multi.yaml EFPGA_DESIGN='tb/efpga/irq_job.v tb/efpga/irq_job.v' EFPGA_MORE='tb/efpga/task_count.v@0 tb/efpga/task_count.v@1' EFPGA_TEST=tb/efpga/multi_test.c tb/mosaic_soc/run_fw.sh"
+  "efpga_multi_log|^### RESULT: EXIT SUCCESS.* with irq_job.v in eFPGA 0 and irq_job.v in eFPGA 1 .*checked by multi_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_multi_log.yaml EFPGA_DESIGN='tb/efpga/irq_job.v tb/efpga/irq_job.v' EFPGA_MORE='tb/efpga/task_count.v@0 tb/efpga/task_count.v@1' EFPGA_TEST=tb/efpga/multi_test.c tb/mosaic_soc/run_fw.sh"
+  "efpga_multi_floonoc|^### RESULT: EXIT SUCCESS.* with irq_job.v in eFPGA 0 and irq_job.v in eFPGA 1 .*checked by multi_test.c, warm reboots: 0 |MOSAIC_CFG=configs/mosaic_efpga_multi_floonoc.yaml EFPGA_DESIGN='tb/efpga/irq_job.v tb/efpga/irq_job.v' EFPGA_MORE='tb/efpga/task_count.v@0 tb/efpga/task_count.v@1' EFPGA_TEST=tb/efpga/multi_test.c tb/mosaic_soc/run_fw.sh"
   "efpga_blocka|^### RESULT: EXIT SUCCESS.*, shell_regs.v loaded in the eFPGA and checked |MOSAIC_CFG=configs/mosaic_block_efpga.yaml EFPGA_DESIGN=tb/efpga/shell_regs.v tb/mosaic_soc/run_generic.sh"
   "efpga_synth|^SYNTH PASS preset=small |flow/librelane/scripts/efpga_synth.sh small"
   "efpga_netlist|^TB PASS netlist=small |tb/efpga/run_netlist.sh"
@@ -82,6 +93,7 @@ STEPS=(
   "efpga_block_soc|^TB PASS block=mosaic_block_efpga |flow/librelane/scripts/efpga_harden.sh build/efpga_netlist/fabric block_efpga configs/mosaic_block_efpga.yaml"
   "efpga_chip|^TB PASS block=mosaic_chip_efpga |EFPGA_CHIP=flow/librelane/slots/slot_1x1_efpga.yaml flow/librelane/scripts/efpga_harden.sh build/efpga_netlist/fabric chip_efpga configs/mosaic_block_efpga.yaml"
   "efpga_timed|^### RESULT: EXIT SUCCESS.*, shell_regs.v loaded in the eFPGA and checked — timed at nine corners, 50 ns, one cycle in [0-9]*, the window measured: setup [0-9]|EFPGA_MACRO=build/efpga_netlist/fabric EFPGA_VIEWS=flow/librelane/experimental/final_block_efpga MOSAIC_CFG=configs/mosaic_block_efpga.yaml EFPGA_DESIGN=tb/efpga/shell_regs.v tb/mosaic_soc/run_generic.sh && mkdir -p build/efpga_timed && { EFPGA_MACRO=build/efpga_netlist/fabric MOSAIC_CFG=configs/mosaic_efpga_demo.yaml EFPGA_DESIGN=tb/efpga/long_chain.v EFPGA_TEST=tb/efpga/long_chain_test.c tb/mosaic_soc/run_fw.sh > build/efpga_timed/long_chain.log 2>&1; cat build/efpga_timed/long_chain.log; grep -q '^### RESULT: EXIT SUCCESS — production firmware ran .* with long_chain.v in its eFPGA, checked by long_chain_test.c, .* timed at nine corners, 50 ns, one cycle in [0-9]*, the window estimated: setup [0-9]' build/efpga_timed/long_chain.log && test \"\$(sed -n 's/^### RESULT: EXIT SUCCESS.* one cycle in \([0-9]*\),.*/\1/p' build/efpga_timed/long_chain.log)\" -gt 4; } && { EFPGA_DIV=4 EFPGA_MACRO=build/efpga_netlist/fabric MOSAIC_CFG=configs/mosaic_efpga_fast.yaml EFPGA_DESIGN=tb/efpga/task_count.v tb/mosaic_soc/run_fw.sh > build/efpga_timed/control.log 2>&1; cat build/efpga_timed/control.log; grep -q '^STA DESIGN FAIL design=task_count .* setup_ns=-' build/efpga_timed/control.log && grep -q '^### RESULT: refused — task_count fails timing at 31.25 ns, one cycle in 4 ' build/efpga_timed/control.log; }"
+  "efpga_delays|^### RESULT: EXIT SUCCESS.* with task_count.v in its eFPGA, checked by task_count_test.c, .* between flip-flops at ss, nextpnr estimated [0-9.]+ ns and the STA measured [0-9.]+ ns|env -u PDK_ROOT -u PDK nix develop .#fabric --option warn-dirty false --command python3 util/mosaic_gen/efpga_gen.py --delays build/efpga_netlist/fabric --out build/efpga_netlist/delays && mkdir -p build/efpga_delays_step && { EFPGA_DELAYS=build/efpga_netlist/delays EFPGA_MACRO=build/efpga_netlist/fabric MOSAIC_CFG=configs/mosaic_efpga_demo.yaml EFPGA_DESIGN=tb/efpga/task_count.v EFPGA_TEST=tb/efpga/task_count_test.c tb/mosaic_soc/run_fw.sh > build/efpga_delays_step/task_count.log 2>&1; cat build/efpga_delays_step/task_count.log; ! grep -q \"^### WARNING: nextpnr's estimate\" build/efpga_delays_step/task_count.log; }"
 
   "wake_obi|$EXIT_OK|tb/mosaic_soc/run.sh"
   "wake_log|$EXIT_OK|MOSAIC_CFG=configs/mosaic_wake_demo_log.yaml tb/mosaic_soc/run.sh"
@@ -128,7 +140,22 @@ STEPS=(
 # 40 LUTs in a row, which needs more than four cycles, at its own; and its
 # control, task_count at 32 MHz (configs/mosaic_efpga_fast.yaml) asked to run at
 # four, must be refused on setup. About an hour.
-OPT_IN="efpga_netlist|efpga_netlist_medium|efpga_diff_netlist|efpga_block|efpga_block_soc|efpga_chip|efpga_timed"
+# efpga_delays, after efpga_netlist, computes the macro's pip delays at the
+# slow corner (efpga_gen.py --delays, about 7 minutes), then runs task_count
+# placed and routed by them, timed on the macro, in the demonstration SoC: its
+# estimate, under nextpnr's 12 MHz target, must not be faster than the STA
+# between flip-flops at ss. About 70 minutes (2026-12-11: 67).
+# efpga_custom_nine checks and proves all nine designs on the custom fabric of
+# configs/mosaic_efpga_custom.yaml, where efpga_custom checks the two that use
+# its DSPs and RegFiles: 29 minutes of checks, then the proofs, of which
+# mac_regs's multiplier takes 44 minutes and the default EQUIV_TIMEOUT is too
+# short (2026-12-11). efpga_custom_soc boots the SoC of that configuration with
+# each of those two in its fabric.
+# efpga_multi boots two fabrics, small and that custom one, and checks that
+# each works alone (docs/design-notes/efpga_multi_fabric_design.md): the
+# custom fabric simulates at 13 us/s, so it takes 2.7 hours (2026-12-19);
+# efpga_multi_log and efpga_multi_floonoc run it on the LOG and FlooNoC buses.
+OPT_IN="efpga_netlist|efpga_netlist_medium|efpga_diff_netlist|efpga_block|efpga_block_soc|efpga_chip|efpga_timed|efpga_delays|efpga_custom_nine|efpga_custom_soc|efpga_multi|efpga_multi_log|efpga_multi_floonoc"
 opt_in() { printf '%s' "$1" | grep -qxE "$OPT_IN" && ! printf '%s' "$1" | grep -qxE "${ONLY:-^$}"; }
 
 if [ "$LIST_ONLY" = 1 ]; then

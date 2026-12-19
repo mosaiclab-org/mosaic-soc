@@ -60,8 +60,10 @@ before layout. Beside the cores, the fabric is a worker slot of the TDU: a
 push with its `core_hint` wakes it, it takes the descriptor from the TDU's
 queue, hands the task to the design and sleeps again when the design ends it,
 and the TDU parks it when it does not. A design's interrupt reaches the harts
-through the PLIC, and wakes TITAN from `wfi` at the end of a job. What follows
-does not exist.
+through the PLIC, and wakes TITAN from `wfi` at the end of a job. `soc.efpga`
+as a list puts several fabrics, not necessarily the same, in one SoC, each
+working alone ([efpga.md](efpga.md#several-fabrics)). What follows does not
+exist.
 
 - **Silicon.** By FABulous's tile flow, on MOSAIC's own tiles, with Yosys's
   loop check left out of the fabric as Greyhound does (decided 2026-10-29; the
@@ -89,8 +91,11 @@ does not exist.
   in a wafer.space 1x1 slot, passed physical signoff on its third layout on
   2026-11-14, including KLayout's antenna and density decks. Its four designs
   meet timing on that layout, and its netlist bench passes
-  ([efpga.md](efpga.md#the-chip-with-its-pad-ring)). Left: harden `medium`, and
-  extend the measured design and workload coverage.
+  ([efpga.md](efpga.md#the-chip-with-its-pad-ring)). The macro of `medium` was
+  hardened on 2026-12-04 and passed timing at nine corners on 2026-12-05; no
+  block or chip contains it. Left: extend the measured design and workload coverage.
+- **Several fabrics timed and laid out.** Several fabrics run untimed at the
+  reset clock, one cycle in four, and the physical flow takes one fabric.
 
 Open: which presets are offered, and the technology, GF180MCU or another.
 

@@ -22,6 +22,7 @@ import os
 import re
 import sys
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -235,6 +236,59 @@ def test_the_stream_keeps_every_cell_registered_until_the_third_pass_and_the_tag
         [0x1, 0xA0], [0x2, 0xFB], [0x4, 0x0C],  # the design, those bits still set, no tag
         [0x2, 0x0B],                            # as designed
         [0x4, 0x3C]], 1 << 20)                  # the tag
+
+
+def test_a_dsp_or_regfile_output_switch_goes_out_with_the_flip_flop_outputs():
+    """Our switches (register_by_default): 0 takes the output from the
+    register, so a switch stays 0 until the third pass, like the tag."""
+    design = _bitstream({0x1: 0xA0, 0x2: 0x0B, 0x4: 0x3C, 0x8: 0x05})
+    registered = _bitstream({0x1: 0x00, 0x2: 0xF0, 0x4: 0x00, 0x8: 0x00})
+    tagged = _bitstream({0x1: 0x00, 0x2: 0x00, 0x4: 0x30, 0x8: 0x00})
+    switches = _bitstream({0x1: 0x00, 0x2: 0x01, 0x4: 0x00, 0x8: 0x04})
+    words = efpga_gen.stream_words(design, registered, tagged, rows=1, cells=4, switches=switches)
+    assert words == _sealed([efpga_gen.SYNC], [
+        [0x2, 0xF0],                                         # the flip-flop outputs alone
+        [0x1, 0xA0], [0x2, 0xFA], [0x4, 0x0C], [0x8, 0x01],  # no switch, no tag
+        [0x2, 0x0B], [0x8, 0x05],                            # as designed
+        [0x4, 0x3C]], 1 << 20)                               # the tag
+
+
+def test_the_unload_turns_the_dsp_and_regfile_switches_off_first():
+    design = _bitstream({0x1: 0xA0, 0x2: 0x0B, 0x8: 0x05})
+    unload = _bitstream({0x1: 0x80, 0x2: 0xF0, 0x8: 0x01})
+    registered = _bitstream({0x1: 0x00, 0x2: 0xF0, 0x8: 0x00})
+    switches = _bitstream({0x1: 0x00, 0x2: 0x01, 0x8: 0x04})
+    words = efpga_gen.unload_words(design, unload, registered, rows=1, tag=0x1234,
+                                   switches=switches)
+    assert words == _sealed([efpga_gen.SYNC, 0xFAB21234], [
+        [0x2, 0xFA], [0x8, 0x01],                # every output from its register
+        [0x1, 0x80], [0x2, 0xF0], [0x8, 0x01]], 1 << 20)
+    with pytest.raises(RuntimeError, match="every cell on its flip-flop"):
+        efpga_gen.unload_words(design, _bitstream({0x1: 0x80, 0x2: 0xF0, 0x8: 0x05}),
+                               registered, rows=1, tag=1, switches=switches)
+
+
+def test_the_unload_fasm_turns_the_switches_off():
+    switches = ["X4Y2.A.ACCout", "X3Y1.A.AD_reg", "X3Y1.A.BD_reg"]
+    assert efpga_gen.unload_fasm("X4Y2.A.ACC\nX4Y2.A.ACCout\nX3Y1.A.BD_reg\n", [],
+                                 switches) == "X4Y2.A.ACC\n"
+
+
+def test_the_compile_sets_the_switches_of_the_outputs_a_design_reads_combinationally():
+    def cell(kind, bel, params, pins):
+        return {"type": kind, "attributes": {"NEXTPNR_BEL": bel}, "parameters": params,
+                "connections": pins}
+    pnr = json.dumps({"modules": {"top_wrapper": {"ports": {"o": {"bits": [7]}}, "cells": {
+        # port A unread, port B read and combinational in FABulous's sense
+        "rf": cell("RegFile_32x4", "X3Y4/A", {"AD_reg": "1", "BD_reg": "0"},
+                   {"AD0": [2], "BD0": [3], "BD1": [4]}),
+        "mac": cell("MULADD", "X4Y4/A", {}, {"A0": [6], "Q0": [5]}),
+        "acc": cell("MULADD", "X4Y2/A", {"ACCout": "00000000000000000000000000000001"},
+                    {"Q0": [7]}),
+        "lut": cell("FABULOUS_LC", "X1Y1/A", {}, {"I0": [3], "I1": [5], "O": [6]})}}}})
+    fasm = "X3Y4.A.AD_reg\nX4Y2.A.ACCout\nX4Y2.A.ACC\nX1Y1.A.FF\n"
+    assert efpga_gen.set_output_switches(fasm, pnr).splitlines() == [
+        "X4Y2.A.ACC", "X1Y1.A.FF", "X3Y4.A.BD_reg", "X4Y4.A.ACCout"]
 
 
 def test_a_tag_bit_that_selects_a_flip_flop_is_refused():
@@ -646,3 +700,413 @@ def test_a_placed_design_reports_its_logic_cells(monkeypatch, tmp_path, capsys):
     _nextpnr(monkeypatch, TOO_LARGE.replace("162/", "53/"), fails=False)
     efpga_gen._place("alu", ["nextpnr-generic"], {}, tmp_path / "n.log")
     assert capsys.readouterr().out == "efpga_gen: alu uses 53 of 64 logic cells\n"
+
+
+
+def test_a_cell_the_fabric_lacks_is_named_before_nextpnr(monkeypatch, tmp_path):
+    netlist = tmp_path / "d.json"
+    # Yosys writes its library's cells, which hold none, before the design.
+    netlist.write_text(json.dumps({"modules": {"FABULOUS_LC": {"cells": {}}, "top_wrapper": {"cells": {
+        "m0": {"type": "RegFile_32x4"}, "m1": {"type": "RegFile_32x4"},
+        "l0": {"type": "FABULOUS_LC"}}}}}))
+    monkeypatch.setattr(efpga_gen, "_run", lambda *a, **k: pytest.fail("nextpnr ran"))
+    with pytest.raises(RuntimeError, match=r"^d does not fit the fabric: it needs 2 RegFile_32x4 "
+                                           r"and the fabric has 0\. .*soc\.efpga\.regfiles"):
+        efpga_gen._place("d", ["nextpnr-generic", "--json", str(netlist)], {}, tmp_path / "n.log",
+                         {"FABULOUS_LC"})
+
+
+def test_a_design_too_large_names_the_count_to_raise(monkeypatch, tmp_path):
+    _nextpnr(monkeypatch, TOO_LARGE, fails=True)
+    with pytest.raises(RuntimeError, match=r"or a larger soc\.efpga\.luts has more"):
+        efpga_gen._place("big", ["nextpnr-generic"], {}, tmp_path / "n.log")
+
+
+def test_the_use_of_dsps_and_regfiles_is_printed(monkeypatch, tmp_path, capsys):
+    log = ("Info: Device utilisation:\n"
+           "Info: \t         FABULOUS_LC:      40/     64    62%\n"
+           "Info: \t        RegFile_32x4:       0/      4     0%\n"
+           "Info: \t              MULADD:       3/      4    75%\n\n")
+    _nextpnr(monkeypatch, log, fails=False)
+    efpga_gen._place("mac_regs", ["nextpnr-generic"], {}, tmp_path / "n.log")
+    assert capsys.readouterr().out == (
+        "efpga_gen: mac_regs uses 40 of 64 logic cells, 3 of 4 DSPs, 0 of 4 RegFiles\n")
+
+
+# ── DSPs in a design: multiplies to MULADD, efpga_muladd ─────────────
+
+
+def test_without_dsps_the_synthesis_is_todays():
+    assert efpga_gen._synth_script("/o/d", Path("/p"), False) == (
+        "synth_fabulous -top top_wrapper -json /o/d.json -extra-plib /p/user_design/custom_prims.v")
+
+
+def test_with_dsps_multiplies_go_to_muladd_before_alumacc():
+    script = efpga_gen._synth_script("/o/d", Path("/p"), True)
+    steps = ["synth_fabulous -top top_wrapper", "-run :coarse", "DSP_NAME=$__MUL8X8",
+             f"techmap -map {efpga_gen.DSP_MAP}", "chtype -set $mul t:$__soft_mul", "-run coarse:"]
+    at = [script.index(step) for step in steps]
+    assert at == sorted(at)
+    last = script.split(";")[-1]
+    assert "-run coarse:" in last and "-json /o/d.json" in last
+    assert script.count("-json") == 1
+
+
+def test_the_map_extends_by_signedness_and_mixed_stays_soft():
+    text = efpga_gen.DSP_MAP.read_text()
+    assert '(* techmap_celltype = "$__MUL8X8" *)' in text
+    assert ".signExtension(A_SIGNED ? 1'b1 : 1'b0)" in text
+    # Yosys refuses a $mul of mixed signedness: as mul2dsp's _90_soft_mul, the
+    # unsigned operand one bit wider and signed, a $__soft_mul until chtype.
+    assert "if (A_SIGNED != B_SIGNED)" in text and "\\$__soft_mul #(" in text
+    assert "\\$mul #(" not in text
+    assert ".A({1'b0, A})" in text and ".B({1'b0, B})" in text
+    assert "assign a = $signed(A);" in text and "assign b = $signed(B);" in text
+
+
+def test_the_wrapper_has_one_interface_for_the_model_and_the_cell():
+    def ports(path):
+        text = (REPO_ROOT / "hw" / "efpga" / path).read_text()
+        return re.search(r"module efpga_muladd\s*#\((.*?)\)\s*\((.*?)\);", text, re.S).groups()
+    model, cell = ports("efpga_muladd.v"), ports("efpga_muladd_cell.v")
+    assert model == cell
+    assert "MULADD #(" in (REPO_ROOT / "hw/efpga/efpga_muladd_cell.v").read_text()
+    for name in ("A_REG", "B_REG", "C_REG", "ACC", "SIGNED", "ACC_OUT"):
+        assert f"parameter {name} = 0" in model[0]
+
+
+# ── the delays of the pips (delays, --timed; `nix develop .#fabric`) ───────
+
+# A column as eFPGA.v chains it: the pin clocks X1Y2, whose UserCLKo clocks X1Y1.
+TOP = """(* keep *) S_term_single Tile_X1Y2_S_term_single (
+    .UserCLK(UserCLK),
+    .UserCLKo(Tile_X1Y2_UserCLKo));
+`ifdef EMULATION
+`endif
+    Tile_X1Y1_LUT4AB
+    (
+    .N1END(Tile_X1Y2_N1BEG),
+    .UserCLK(Tile_X1Y2_UserCLKo),
+    .UserCLKo(Tile_X1Y1_UserCLKo)
+    );
+    Tile_X2Y1_LUT4AB
+    (
+    .UserCLK(UserCLK),
+    .UserCLKo(Tile_X2Y1_UserCLKo)
+    );
+"""
+CLOCK = {"S_term_single": {"through": 3.1, "flops": None},
+         "LUT4AB": {"through": 4.4, "flops": 1.7}}
+
+PIPS = ("#Tile-internal pips on tile X1Y1:\n"
+        "X1Y1,N1END0,X1Y1,LA_I0,{a},N1END0.LA_I0\n"
+        "X1Y1,LA_O,X1Y1,E1BEG0,{b},LA_O.E1BEG0\n"
+        "#Tile-external pips on tile X1Y1:\n"
+        "X1Y1,E1BEG0,X2Y1,E1END0,{c},E1BEG0.E1END0\n")
+
+
+def _routing_dirs(tmp_path, delays):
+    proj = tmp_path / "proj"
+    (proj / ".FABulous").mkdir(parents=True)
+    (proj / ".FABulous" / "pips.txt").write_text(PIPS.format(a=8, b=8, c=8))
+    (proj / ".FABulous" / "bel.v2.txt").write_text("BelBegin,X1Y1,A,FABULOUS_LC,LA_\n")
+    timed = tmp_path / "timed"
+    timed.mkdir()
+    (timed / "pips.txt").write_text(delays)
+    return proj, timed
+
+
+def test_nextpnr_gets_the_fabrics_bels_and_the_timed_pips(tmp_path):
+    proj, timed = _routing_dirs(tmp_path, PIPS.format(a=81, b=3, c=1))
+    efpga_gen.timed_root(proj, timed, tmp_path / "root")
+    assert (tmp_path / "root/.FABulous/pips.txt").read_text() == PIPS.format(a=81, b=3, c=1)
+    assert (tmp_path / "root/.FABulous/bel.v2.txt").read_text() == \
+        (proj / ".FABulous/bel.v2.txt").read_text()
+
+
+@pytest.mark.parametrize("other", [
+    PIPS.format(a=81, b=3, c=1).replace("LA_I0,81", "LA_I1,81"),  # another pip
+    "".join(PIPS.format(a=81, b=3, c=1).splitlines(True)[:-1]),  # one pip fewer
+])
+def test_delays_of_another_routing_are_refused(tmp_path, other):
+    proj, timed = _routing_dirs(tmp_path, other)
+    with pytest.raises(RuntimeError, match="the delays of another fabric's routing"):
+        efpga_gen.timed_root(proj, timed, tmp_path / "root")
+    assert not (tmp_path / "root").exists()
+
+
+def test_the_estimate_is_nextpnrs_last_after_routing():
+    log = ("Info: Max frequency for clock 'clk': 20.62 MHz (PASS at 12.00 MHz)\n"
+           "Info: Max frequency for clock 'clk': 9.87 MHz (FAIL at 12.00 MHz)\n")
+    assert efpga_gen.estimate(log) == ("clk", 9.87)
+    assert efpga_gen.estimate("Info: no clocks\n") is None
+
+
+def _stitched(tmp_path, clean=True):
+    fabric = _fabric_dir(tmp_path)
+    (fabric / "proj" / ".FABulous").mkdir()
+    (fabric / "proj" / ".FABulous" / "pips.txt").write_text(PIPS.format(a=8, b=8, c=8))
+    (fabric / "proj" / "Fabric").mkdir()
+    (fabric / "proj" / "Fabric" / "eFPGA.v").write_text(TOP)
+    run = tmp_path / "stitched"
+    run.mkdir()
+    for view in ("nl/LUT4AB.nl.v", "spef/max/LUT4AB.max.spef"):
+        (tmp_path / "views" / view).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "views" / view).write_text(view)
+    (tmp_path / "tiles").mkdir()
+    (tmp_path / "tiles" / "manifest.json").write_text("{}")
+    inputs = {str(path): efpga_gen._sha256(path)
+              for path in (fabric / "manifest.json", tmp_path / "tiles" / "manifest.json")}
+    (run / "manifest.json").write_text(json.dumps({
+        "fabric": {"path": str(fabric), "manifest_sha256": inputs[str(fabric / "manifest.json")]},
+        "inputs": inputs,
+        "fabric_macro": {"clean": clean}, "geometry": SMALL,
+        "tile_macros": {"LUT4AB": str(tmp_path / "views")}}))
+    return fabric, run
+
+
+def _timing_model(monkeypatch, tmp_path, ns):
+    """delays() with its flow replaced: the model writes ``ns`` as pips.ns.txt."""
+    jobs = []
+
+    def flows(fabric, out, pdk_root, environ):
+        out.mkdir()
+        return "python", {}, {"HOME": str(out)}, ["rev\n", ""]
+
+    def run(argv, env, log, cwd=None):
+        jobs.append(json.loads(argv[-1]))
+        (Path(argv[6]) / "pips.ns.txt").write_text(ns)
+        (Path(argv[6]) / "clock.json").write_text(json.dumps(CLOCK))
+
+    monkeypatch.setattr(efpga_gen, "_macro_flows", flows)
+    monkeypatch.setattr(efpga_gen, "_run", run)
+    monkeypatch.setattr(efpga_gen, "_git_state", lambda path: ["rev\n", ""])
+    return jobs
+
+
+def test_the_clock_reaches_each_tile_down_its_chain():
+    assert efpga_gen.clock_arrival(TOP, CLOCK) == {
+        "X1Y2": 0.0, "X1Y1": 3.1 + 1.7, "X2Y1": 1.7}
+    with pytest.raises(RuntimeError, match="X1Y2: no delay to its UserCLKo"):
+        efpga_gen.clock_arrival(TOP, {**CLOCK, "S_term_single": {"through": None, "flops": None}})
+
+
+def test_a_pip_toward_an_earlier_clock_pays_the_difference():
+    arrival = {"X1Y1": 8.0, "X1Y2": 3.6, "X2Y1": 8.0}
+    pips = ("#Tile-external pips on tile X1Y1:\n"
+            "X1Y1,S1BEG0,X1Y2,S1END0,1.5,S1BEG0.S1END0\n"  # down the chain: 4.4 more
+            "X1Y2,N1BEG0,X1Y1,N1END0,1.5,N1BEG0.N1END0\n"  # up: as it is
+            "X1Y1,E1BEG0,X2Y1,E1END0,1.5,E1BEG0.E1END0\n"  # same clock
+            "X1Y1,N1END0,X1Y1,LA_I0,2.0,N1END0.LA_I0\n")  # inside a tile
+    assert [line.split(",")[4] for line in efpga_gen.skewed(pips, arrival).splitlines()[1:]] \
+        == [repr(1.5 + 4.4), "1.5", "1.5", "2.0"]
+
+
+def test_the_delays_are_rounded_up_to_nextpnrs_step(monkeypatch, tmp_path):
+    _, run = _stitched(tmp_path)
+    jobs = _timing_model(monkeypatch, tmp_path, PIPS.format(a=4.001, b=0.05, c=0.001))
+    result = efpga_gen.delays(run, tmp_path / "out")
+    # nextpnr 0.9 reads a whole number of 0.05 ns: never less than the model's,
+    # and X1Y1's clock is 3.1 ns after X2Y1's (TOP), which the pip between them pays
+    assert (tmp_path / "out/pips.txt").read_text() == PIPS.format(a=81, b=1, c=63)
+    assert json.loads((tmp_path / "out/manifest.json").read_text())["clock_ns"] == {
+        "X1Y1": 4.8, "X1Y2": 0.0, "X2Y1": 1.7}
+    assert result == {"pips": 3, "min_ns": 0.05, "max_ns": 4.001}  # with the skew
+    assert jobs == [{"tiles": ["LUT4AB"], "library": "ss_125C_4v50",
+                     "gen": str(efpga_gen.REPO / "util/mosaic_gen"), "latch_map": str(
+                         efpga_gen.REPO / "flow/librelane/scripts/gf180_latch_map.v")}]
+    # FABulous reads copies of the tile's netlist and slow-corner parasitics
+    assert (tmp_path / "out/views/LUT4AB.nl.v").read_text() == "nl/LUT4AB.nl.v"
+    assert (tmp_path / "out/views/LUT4AB.spef").read_text() == "spef/max/LUT4AB.max.spef"
+    manifest = json.loads((tmp_path / "out/manifest.json").read_text())
+    assert manifest["corner"] == "max_ss_125C_4v50"
+    assert manifest["macro"]["manifest_sha256"] == efpga_gen._sha256(run / "manifest.json")
+    assert manifest["outputs"] == {"pips.txt": efpga_gen._sha256(tmp_path / "out/pips.txt")}
+
+
+def test_delays_are_made_only_from_a_clean_macro_of_an_unchanged_fabric(monkeypatch, tmp_path):
+    _timing_model(monkeypatch, tmp_path, PIPS.format(a=1, b=1, c=1))
+    fabric, run = _stitched(tmp_path, clean=False)
+    with pytest.raises(RuntimeError, match="not a clean stitched macro"):
+        efpga_gen.delays(run, tmp_path / "out")
+    for changed in ("fabric/manifest.json", "tiles/manifest.json"):  # re-made since
+        fabric, run = _stitched(tmp_path / changed.split("/")[0])
+        (tmp_path / changed.split("/")[0] / changed).write_text('{"again": 1}')
+        with pytest.raises(RuntimeError, match=f"{changed} changed since it was stitched"):
+            efpga_gen.delays(run, tmp_path / "out")
+
+
+def test_delays_of_another_routing_are_not_written_as_this_fabrics(monkeypatch, tmp_path):
+    _, run = _stitched(tmp_path)
+    _timing_model(monkeypatch, tmp_path, PIPS.format(a=1, b=1, c=1).replace("LA_I0", "LA_I1"))
+    with pytest.raises(RuntimeError, match="not the routing of"):
+        efpga_gen.delays(run, tmp_path / "out")
+
+
+def test_the_delay_driver_parses_and_reads_gf180_through_the_rewrites():
+    compile(efpga_gen.DELAYS, "delays", "exec")
+    assert "mode=TimingModelMode.PHYSICAL" in efpga_gen.DELAYS
+    assert "fabulous_netlist(self.netlist_path" in efpga_gen.DELAYS
+    assert "fabulous_sdf(self.sdf_path" in efpga_gen.DELAYS
+
+
+def test_yosys_latch_names_lose_their_dollar_and_only_they():
+    assert efpga_gen.fabulous_netlist("latq_1 \\Q$_DLATCH_P_ (.Q(x$y));") == \
+        "latq_1 \\Q__DLATCH_P_ (.Q(x$y));"
+
+
+MUX4 = """ (CELL
+  (CELLTYPE "gf180mcu_fd_sc_mcu7t5v0__mux4_1")
+  (INSTANCE m/_0_)
+  (DELAY
+   (ABSOLUTE
+    (IOPATH I0 Z (0.953::0.953) (1.104::1.104))
+    (COND I1===1'b1 && I2===1'b1
+     (IOPATH I0 Z (0.953::0.953) (1.204::1.204)))
+    (IOPATH S0 Z (1.083::1.083) (1.385::1.386))
+    (COND I0===1'b1 && S1===1'b1
+     (IOPATH S0 Z (1.082::1.083) (1.374::1.375)))
+    (IOPATH S0 Z (1.445::1.446) (1.292::1.292))
+   )
+  )
+ )
+ (CELL
+  (CELLTYPE "gf180mcu_fd_sc_mcu7t5v0__dffq_1")
+  (INSTANCE f)
+  (DELAY
+   (ABSOLUTE
+    (IOPATH CLK Q (0.5::0.5) (0.6::0.6))
+   )
+  )
+  (TIMINGCHECK
+    (SETUP (posedge D) (posedge CLK) (0.2::0.2))
+    (PERIOD CLK (1.0::1.0))
+  )
+ )
+"""
+
+
+def test_each_pin_pair_keeps_one_arc_at_its_worst_delay():
+    # sdf_timing doubles a list at every COND, and FABulous keeps the last
+    # arc of a pin pair: one arc each, as slow as the slowest, conditional or not
+    assert efpga_gen.fabulous_sdf(MUX4) == """ (CELL
+  (CELLTYPE "gf180mcu_fd_sc_mcu7t5v0__mux4_1")
+  (INSTANCE m/_0_)
+  (DELAY
+   (ABSOLUTE
+    (IOPATH I0 Z (1.204::1.204) (1.204::1.204))
+    (IOPATH S0 Z (1.446::1.446) (1.446::1.446))
+   )
+  )
+ )
+ (CELL
+  (CELLTYPE "gf180mcu_fd_sc_mcu7t5v0__dffq_1")
+  (INSTANCE f)
+  (DELAY
+   (ABSOLUTE
+    (IOPATH CLK Q (0.6::0.6) (0.6::0.6))
+   )
+  )
+  (TIMINGCHECK
+    (SETUP (posedge D) (posedge CLK) (0.2::0.2))
+  )
+ )
+"""
+
+
+def test_a_cond_without_its_arc_is_refused():
+    with pytest.raises(RuntimeError, match="a COND without its IOPATH"):
+        efpga_gen.fabulous_sdf("    (COND A===1'b1\n    (SETUP D CLK (1::1)))\n")
+
+
+# The unconfigured fabric (every configuration bit 0): a RegFile or a DSP has a
+# path from its inputs to its outputs then, and a loop through it could
+# oscillate. zero_config_loops follows each multiplexer's input 0, the last one
+# FABulous lists in `<out>_input = {...}`.
+FABULOUS_REGFILE = ("    assign AD = ConfigBits[0] ? AD_reg : AD_comb;\n"
+                    "    assign BD = ConfigBits[1] ? BD_reg : BD_comb;\n")
+FABULOUS_MULADD = "    assign Q = ConfigBits[5] ? ACC : sum;\n"
+
+
+def _zero_fabric(tmp_path, mux_inputs, bel="RegFile_32x4,A_ADR0,AD0"):
+    proj = tmp_path / "proj"
+    (proj / "Tile" / "RegFile").mkdir(parents=True)
+    (proj / ".FABulous").mkdir()
+    (proj / "Tile" / "RegFile" / "RegFile_32x4.v").write_text(FABULOUS_REGFILE)
+    (proj / "Tile" / "RegFile" / "MULADD.v").write_text(FABULOUS_MULADD)
+    (proj / "fabric.csv").write_text("FabricBegin\nRegFile\nFabricEnd\n")
+    (proj / "Tile" / "RegFile" / "RegFile_switch_matrix.v").write_text(
+        f"assign A_ADR0_input = {{{mux_inputs}}};\n"
+        "cus_mux21 inst_cus_mux21_A_ADR0 (\n"
+        "    .A0(A_ADR0_input[0]),\n    .A1(A_ADR0_input[1]),\n    .X(A_ADR0)\n);\n"
+        "assign N1BEG0 = AD0;\n")
+    sources = [w.strip() for w in mux_inputs.split(",")]
+    (proj / ".FABulous" / "pips.txt").write_text(
+        "#Tile-internal pips on tile X0Y0:\n"
+        "X0Y0,AD0,X0Y0,N1BEG0,8,AD0.N1BEG0\n"
+        + "".join(f"X0Y0,{w},X0Y0,A_ADR0,8,{w}.A_ADR0\n" for w in sources)
+        + "#Tile-external pips on tile X0Y0:\n"
+        "X0Y0,N1BEG0,X0Y0,N1END0,8,N1BEG0.N1END0\n")
+    (proj / ".FABulous" / "bel.txt").write_text(f"X0Y0,X0,Y0,A,{bel}\n")
+    return proj
+
+
+def test_a_mux_whose_zero_input_closes_a_loop_through_a_regfile_is_found(tmp_path):
+    loops = efpga_gen.zero_config_loops(_zero_fabric(tmp_path, "AD0, N1END0"))
+    assert len(loops) == 1
+    assert {"X0Y0.A_ADR0", "X0Y0.AD0", "X0Y0.N1BEG0", "X0Y0.N1END0"} == set(loops[0])
+
+
+def test_the_same_fabric_with_another_zero_input_has_no_loop(tmp_path):
+    assert efpga_gen.zero_config_loops(_zero_fabric(tmp_path, "N1END0, W1END0")) == []
+
+
+def test_a_fabric_of_logic_cells_only_has_no_loop(tmp_path):
+    proj = _zero_fabric(tmp_path, "AD0, N1END0", bel="FABULOUS_LC,A_ADR0,AD0")
+    assert efpga_gen.zero_config_loops(proj) == []
+
+
+def test_a_dsp_input_reaches_only_its_own_and_higher_output_bits(tmp_path):
+    # Q = A * B + C: bit i of A, B or C changes Q[i] and above, never below.
+    proj = _zero_fabric(tmp_path, "AD0, N1END0", bel="MULADD,C18,Q3,Q18")
+    pips = proj / ".FABulous" / "pips.txt"  # the RegFile's wires renamed as the DSP's
+    pips.write_text(pips.read_text().replace("AD0", "Q3").replace("A_ADR0", "C18"))
+    matrix = proj / "Tile" / "RegFile" / "RegFile_switch_matrix.v"
+    matrix.write_text(matrix.read_text().replace("AD0", "Q3").replace("A_ADR0", "C18"))
+    assert efpga_gen.zero_config_loops(proj) == []                      # Q3 -> ... -> C18 -/-> Q3
+    for path in (pips, matrix):
+        path.write_text(path.read_text().replace("Q3", "Q18"))
+    assert len(efpga_gen.zero_config_loops(proj)) == 1                  # Q18 -> ... -> C18 -> Q18
+
+
+def test_with_our_output_registers_the_unconfigured_fabric_has_no_loop(tmp_path):
+    proj = _zero_fabric(tmp_path, "AD0, N1END0")
+    efpga_gen.register_by_default(proj)
+    assert efpga_gen.zero_config_loops(proj) == []
+
+
+def test_our_tiles_take_their_outputs_from_the_registers_at_zero(tmp_path):
+    proj = _zero_fabric(tmp_path, "AD0, N1END0")
+    efpga_gen.register_by_default(proj)
+    efpga_gen.register_by_default(proj)  # a second time changes nothing
+    assert (proj / "Tile" / "RegFile" / "RegFile_32x4.v").read_text() == (
+        "    assign AD = ConfigBits[0] ? AD_comb : AD_reg;\n"
+        "    assign BD = ConfigBits[1] ? BD_comb : BD_reg;\n")
+    assert (proj / "Tile" / "RegFile" / "MULADD.v").read_text() == \
+        "    assign Q = ConfigBits[5] ? sum : ACC;\n"
+    (proj / "Tile" / "RegFile" / "MULADD.v").write_text("assign Q = sum;\n")
+    with pytest.raises(RuntimeError, match="not the FABulous 2.2.0 code"):
+        efpga_gen.register_by_default(proj)
+
+
+def test_a_fabric_whose_unconfigured_state_loops_is_refused(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _fake_tools(bin_dir)
+    (bin_dir / "FABulous").write_text(FAKE_FABULOUS)
+    environ = {**HOSTILE, "RECORD": str(tmp_path / "record"),
+               "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    monkeypatch.setattr(efpga_gen, "zero_config_loops",
+                        lambda proj: [["X3Y4.BD0", "X3Y4.N1BEG2", "X3Y4.B_ADR0"]])
+    with pytest.raises(RuntimeError, match="unconfigured fabric loops: X3Y4.BD0 -> X3Y4.N1BEG2"):
+        efpga_gen.generate(REPO_ROOT / "configs/efpga/small.csv", tmp_path / "out", environ=environ)

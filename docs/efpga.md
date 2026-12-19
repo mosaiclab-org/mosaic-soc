@@ -30,6 +30,8 @@ and passes only on each runner's verdict line
 # The design loaded by the SoC's firmware from flash and simulated; --test is
 # your C check.
 ./mosaic efpga run my_design.v --test my_design_test.c
+# --more: designs your check loads at run time, from flash (efpga_designs.h).
+./mosaic efpga run my_design.v --more other.v --test my_swap_test.c
 
 # Physical, hours: the fabric's macro, then Block A's SoC around it as a block
 # (final views in flow/librelane/experimental/final_mosaic_block_efpga), or
@@ -85,6 +87,7 @@ tasks through the TDU. The configuration key `soc.efpga` puts it in the SoC:
 | Part | File |
 |---|---|
 | The fabric presets `small` (4x4) and `medium` (8x8) | `configs/efpga/small.csv`, `configs/efpga/medium.csv` |
+| A custom fabric from counts of LUTs, DSPs, RegFiles and pads ([a custom fabric](#a-custom-fabric)), the DSP's map and its model | `util/mosaic_gen/efpga_fabric.py`; `util/mosaic_gen/efpga_dsp_map.v`, `hw/efpga/efpga_muladd.v`, `efpga_muladd_cell.v`; `configs/mosaic_efpga_custom.yaml`; `tb/efpga/mac_regs.v`, `mem_regs.v` and their checks |
 | The generator, which runs FABulous, Yosys, nextpnr and `bit_gen` | `util/mosaic_gen/efpga_gen.py` |
 | The tool shell | `nix develop .#efpga` (`flake.nix`, `util/efpga-requirements.txt`) |
 | The wrapper: loader and unload, isolation, bus timeout, the TDU's worker slot, the design's interrupt | `hw/efpga/mosaic_efpga.sv`; the TDU's pop for it in `hw/tdu/rtl/tdu.sv`; source 52 of the PLIC in `hw/mosaic_soc/peripheral_subsystem.sv.tpl` |
@@ -97,11 +100,12 @@ tasks through the TDU. The configuration key `soc.efpga` puts it in the SoC:
 | The firmware and the runner of the SoC test | `tb/mosaic_soc/prog_efpga/`, `tb/mosaic_soc/run_efpga.sh` |
 | The synthesis for GF180MCU | `flow/librelane/scripts/efpga_synth.sh`, `gf180_latch_map.v` |
 | The hardening for GF180MCU: every tile type of `small` and the stitched fabric macro, whose netlist the two benches simulate, whose top's wiring matches the RTL's, and its static timing | `efpga_gen.py --harden` and `--stitch`, `nix develop .#fabric`; `EFPGA_NETLIST` of `tb/efpga/run.sh` and `run_wrapper.sh`; `tb/efpga/check_wiring.py`; `tb/efpga/run_netlist.sh`; `flow/librelane/scripts/efpga_sta.sh` |
+| Each pip's delay on the hardened fabric, by which nextpnr places and routes a design and estimates its clock ([delays for nextpnr](#delays-for-nextpnr)) | `efpga_gen.py --delays` (`nix develop .#fabric`) and `--timed`; `EFPGA_DELAYS` of `run_fw.sh`; `./mosaic efpga run --delays` |
 | The wrapper and the macro hardened as one block, its timing and its bench | `flow/librelane/scripts/efpga_block.sh`, `efpga_block_sta.sh`; `tb/efpga/run_block.sh`, `tb_efpga_block.sv` |
 | Block A's SoC with the fabric, its RTL test, and the same hardening, timing and bench with the macro in it | `configs/mosaic_block_efpga.yaml`, `flow/librelane/experimental/mosaic_block_efpga.sv`; `EFPGA_DESIGN` of `tb/mosaic_soc/run_generic.sh`; `efpga_block.sh` with a SoC configuration, `gen_filelist.py --efpga-macro`; `tb/efpga/run_soc_block.sh`, `tb_efpga_soc.sv` |
 | The same SoC with its own GF180MCU pad ring and a wafer.space 1x1 slot | `flow/librelane/experimental/mosaic_chip_efpga.sv`, `chip.sdc`, `pdn_chip.tcl`; `flow/librelane/slots/slot_1x1_efpga.yaml`; `EFPGA_CHIP` of `efpga_block.sh`; pad models in `tb/efpga/gf180_pads.sv` |
 | One command for the eFPGA's jobs, and its checks | `./mosaic efpga new`, `check`, `prove`, `run`, `macro`, `harden` (`harness/skills/efpga.py`); `./mosaic flow-preflight efpga`; `flow/librelane/scripts/efpga_harden.sh` |
-| The regression steps | `efpga_fabric`, `efpga_wrapper`, `efpga_powerup`, `efpga_diff`, `efpga_equiv`, `efpga_soc`, `efpga_design`, `efpga_log`, `efpga_floonoc`, `efpga_serv`, `efpga_medium`, `efpga_task`, `efpga_irq`, `efpga_blocka`, `efpga_synth`, and `efpga_netlist`, `efpga_diff_netlist`, `efpga_block`, `efpga_block_soc`, `efpga_chip` and `efpga_timed`, run only when named, in `scripts/run_sweep.sh` |
+| The regression steps | `efpga_fabric`, `efpga_wrapper`, `efpga_powerup`, `efpga_diff`, `efpga_equiv`, `efpga_soc`, `efpga_design`, `efpga_log`, `efpga_floonoc`, `efpga_serv`, `efpga_medium`, `efpga_task`, `efpga_irq`, `efpga_blocka`, `efpga_synth`, `efpga_custom`, and `efpga_netlist`, `efpga_netlist_medium`, `efpga_diff_netlist`, `efpga_block`, `efpga_block_soc`, `efpga_chip`, `efpga_timed`, `efpga_delays`, `efpga_custom_nine` and `efpga_custom_soc`, run only when named, in `scripts/run_sweep.sh` |
 
 Block A's SoC with the fabric of `small` as a macro has a layout that is clean in
 every signoff check and accepted by MOSAIC's PPA gate, on which the designs meet
@@ -147,6 +151,113 @@ east edge nearest Y`<rows>`. Only the SoC step `efpga_medium` runs it, with
 `tb/efpga/shell_regs16.v`, the shell example on all 16 pads, and its check
 `shell_regs16_test.c`: the benches of the fabric and of the wrapper, and the
 test designs with their own top_wrapper, are for `small`.
+
+## A custom fabric
+
+Instead of a preset, `soc.efpga` can give counts, and the generator lays out
+a fabric that has at least that many of each:
+
+```yaml
+soc:
+  efpga:
+    luts: 96      # LUT4 with a flip-flop, 8 per LUT4AB tile (at least 1)
+    dsps: 4       # MULADD, an 8 x 8 multiply-add (default 0)
+    regfiles: 4   # RegFile_32x4, 32 words of 4 bits (default 0)
+    pads: 8       # even, at least 8 (default 8)
+```
+
+`configs/mosaic_efpga_custom.yaml` is this fabric in the demonstration SoC.
+`python3 util/mosaic_gen/efpga_fabric.py <config.yaml> <fabric.csv>` writes
+the fabric of a configuration's counts and prints what it built, without
+generating anything:
+
+```
+4 rows x 8 columns: 96 LUT4, 4 DSPs, 4 RegFiles, 8 pads
+```
+
+`util/mosaic_gen/efpga_fabric.py` makes a `fabric.csv` of whole columns of one
+tile type, as FABulous's own template does, from the tiles FABulous 2.2.0
+ships:
+
+- The rows are `pads / 2`, at least 4 (`RAM_IO`, the bus window of the
+  wrapper, needs four), and one more when that is odd and there are DSPs: a
+  MULADD is a supertile of two rows, `DSP_top` over `DSP_bot`.
+- `W_IO` (two pads a row) is the west column and `RAM_IO` the east one.
+- Between them, `ceil(luts / (8 x rows))` `LUT4AB` columns, at least one;
+  `ceil(regfiles / rows)` `RegFile` columns; `ceil(dsps / (rows / 2))` DSP
+  columns. The special columns are spread among the LUT columns, a LUT
+  column always west of each: special column k of S goes after LUT column
+  `max(1, (k + 1) x L / (S + 1))`, RegFile columns first.
+
+So the counts are rounded up, and the generator says what it built
+(`[MCU-GEN] eFPGA fabric (luts 96, dsps 4, regfiles 4) ready: 4 rows x 8
+columns: ...`). The counts above give:
+
+```
+W_IO, LUT4AB, RegFile, DSP_top, LUT4AB, DSP_top, LUT4AB, RAM_IO
+W_IO, LUT4AB, RegFile, DSP_bot, LUT4AB, DSP_bot, LUT4AB, RAM_IO
+(twice), between the terminal rows of each column
+```
+
+`luts: 64` gives the grid of `small`, and `luts: 384, pads: 16` that of
+`medium`. A grid has at most 8 rows and 8 columns, `W_IO` and `RAM_IO`
+included: `medium` is the largest fabric simulated, and its netlist already
+needs more than 20 GB in Verilator. The configuration is refused past that
+(`soc.efpga: 12 columns, at most 8`), and with `preset` and counts together.
+
+**DSPs.** On a fabric with DSPs, Yosys cuts each multiply into pieces of 8 x 8
+bits (`+/mul2dsp.v`) and maps each to a MULADD (`util/mosaic_gen/efpga_dsp_map.v`)
+before `synth_fabulous`'s `alumacc` makes it adders. A `*` of operands of 8 bits
+or less is one DSP, signed when both operands are signed; a wider multiply
+takes several, and the pieces of mixed signedness that cutting a signed one
+leaves go to the logic cells. Verilog's own rule decides the signedness: an
+expression with one unsigned operand is unsigned, so `a[3:0] * $signed(b)`
+is an unsigned multiply. A multiply wider than 8 bits goes to the DSPs whole
+only when it is unsigned: measured on 2026-12-17 with the shell's bus around
+them, an unsigned 16 x 16 product took four DSPs and 131 logic cells, and a
+signed 12 x 8 one a single DSP and 211 logic cells. A design that wants a DSP's registers or its
+accumulator instantiates `efpga_muladd` (`hw/efpga/efpga_muladd.v`, whose
+parameters are the MULADD's six configuration bits); its registers take a
+value on every clock of the fabric, so an accumulator adds `a * b` in every
+cycle, and a design holds an operand at 0 when it should add nothing
+(`tb/efpga/mac_regs.v`). `efpga_muladd.v` follows the fabric's
+`Tile/DSP/DSP_bot/MULADD.v`, which extends the operands to 9 bits by their
+sign before it multiplies; Yosys's model of MULADD in its `prims.v`
+multiplies 8 bits unsigned and extends the product after, and is wrong for a
+negative operand. `efpga_gen.py` compiles `efpga_muladd_cell.v`, the same
+module as one MULADD, before every design.
+
+**Memory.** A memory Yosys maps to `RegFile_32x4`: 32 words of 4 bits, one
+write port and two read ports, each read combinational or registered. A word
+not yet written reads as what the RegFile held: in Icarus X in the design's
+RTL, a bit the diff bench does not compare, and anything on the fabric. `mem_regs.v`, 64
+bytes, takes the four RegFiles of the fabric above.
+
+**Loading.** With every configuration bit at 0, before a configuration and
+after a clear, FABulous's MULADD and RegFile_32x4 pass their inputs to their
+outputs: `Q` follows `A`, `B` and `C`, the read data their addresses. A route
+left at its multiplexer's input 0 can then close a loop through one, which
+oscillates; the first custom fabric had two. MOSAIC's copies of the two
+cells therefore take the outputs from their registers at 0: one line each,
+changed by `register_by_default` in `efpga_gen.py` after `create-project`,
+which refuses a file that is not FABulous 2.2.0's code (see `UPSTREAM.md`).
+The compile sets a cell's output switch (`AD_reg`, `BD_reg`, `ACCout` in the
+FASM) only for an output the design reads that FABulous's parameter makes
+combinational; an output nobody reads stays on its register. The loader
+writes those bits in the third pass, with the logic cells' output selections
+([the order of the frames](#the-order-of-the-frames)); the unload clears them
+first. After `run_fab`, `zero_config_loops` follows every route of the
+unconfigured fabric and refuses one that loops through a cell's output, so
+a fabric whose cells were not changed is refused (`the unconfigured fabric
+loops: X3Y4.BD0 -> ...`).
+
+**What a custom fabric does not have.** No hardened tiles: `check --macro`,
+`run --macro`, `--layout`, `--delays` and `harden` refuse it, naming the preset
+to use when the counts build a preset's grid. A design that needs a cell the
+fabric has none of is refused before nextpnr (`mac_regs does not fit the
+fabric: it needs 1 MULADD and the fabric has 0. A larger preset
+(configs/efpga/) or a larger soc.efpga.dsps has more`). `brams`, block RAM
+from SRAM macros, is not a key.
 
 ## Generating a fabric and bitstreams
 
@@ -361,6 +472,11 @@ window is an estimate. The macro must be of the bundle's fabric, the same RTL,
 geometry and tools, which `efpga_timing.py` checks. Without `EFPGA_MACRO` the
 result line says that the design was not timed. `run_generic.sh` takes the same
 two variables; `mosaic_efpga_design` in `tb/tools.sh` does this for both.
+`EFPGA_DELAYS=<the --out of efpga_gen.py --delays>` has nextpnr place and route
+the design by the hardened fabric's delays and print its estimate
+(`task_count estimated at 8.79 MHz (113.8 ns) at max_ss_125C_4v50`). With
+`EFPGA_MACRO`, the result line adds the STA's path between flip-flops beside it
+([delays for nextpnr](#delays-for-nextpnr)).
 
 ```bash
 EFPGA_MACRO=build/efpga_netlist/fabric EFPGA_VIEWS=flow/librelane/experimental/final_block_efpga \
@@ -397,10 +513,28 @@ EFPGA_TEST=my_test.c ./mosaic flow-runner run tb-soc-fw --config
 configs/mosaic_efpga_demo.yaml`. The example is `tb/efpga/shell_regs.v`, one
 register written byte by byte, on the bus and on the pads, which it reads
 back on word 1, and its check `tb/efpga/shell_regs_test.c`: the register's
-reset value, a word, a byte, every data line each way; the pads read 0 before
+reset value, a word, each byte and each halfword alone, written and read back
+with the rest of the word unchanged, every data line each way; the pads read 0 before
 firmware gives them to the fabric, carry the register's low byte once given,
 and read 0 again once given back, four of them first; and no request left
 unanswered.
+
+`EFPGA_MORE="other.v ..."`, with `EFPGA_TEST`, swaps designs at run time:
+each design it names is compiled for the same fabric in the same run of the
+tools and not loaded at boot. The check includes `efpga_designs.h`, which the
+firmware's Makefile writes from the streams: for each design, the one of
+`EFPGA_DESIGN` included, `efpga_<design>` and `efpga_<design>_unload`, the
+words of its load and its unload as arrays in TITAN's image, which runs from
+flash. A swap is the unload of the design in the fabric, then the load of the
+next one with `mosaic_efpga_load`, and `mosaic_efpga_connect`. The second
+word of an unload names its design (`& 0xFFFF` is the tag `TAG` reads), and
+the loader refuses the unload of any other with cause 5, the design staying
+in, cut off. These designs are not timed, so `EFPGA_MACRO` refuses
+`EFPGA_MORE`. The example is `tb/efpga/swap_test.c`, sweep step
+`efpga_swap`: it removes `shell_regs`, loads `tb/efpga/alu_regs.v` and adds
+and compares with it, is refused the unload of `shell_regs`, removes
+`alu_regs`, and loads `shell_regs` again, its register at 0, on both boots
+of a warm reboot.
 
 ### As a worker of the TDU
 
@@ -510,6 +644,94 @@ The same run then failed at check 4 (exit value 0x40000004), with TITAN woken
 by the CLINT's backstop timer, not by the PLIC (2026-11-30). The cv32e20
 prints "Illegal instruction" for the check's `csrr mhartid` and takes no trap.
 It prints the same line for the `csrr mhartid` of `titan_smp`, which passes.
+
+### Several fabrics
+
+`soc.efpga` can be a list, one entry per fabric, each a preset or the counts
+of a custom fabric; the fabrics need not be the same. A mapping is a list of
+one, and a list of one generates what the mapping does, byte for byte.
+`configs/mosaic_efpga_multi.yaml` has two: `small`, and a custom fabric of 96
+LUT4, 4 DSPs and 4 RegFiles.
+
+```yaml
+  efpga:
+    - preset: small
+    - luts: 96
+      dsps: 4
+      regfiles: 4
+```
+
+Each fabric works alone, with its own wrapper, design, registers, window,
+interrupt, TDU slot and pads. For fabric `k`:
+
+| What | Fabric 0 (and the only one) | Fabric `k` |
+|---|---|---|
+| registers | `0x200C_0000` | `0x200C_0000 + k * 0x1000` |
+| user window | `0x5000_0000`, 4 KB | `0x5000_0000 + k * 0x1000`, 4 KB |
+| PLIC source | 52 (`efpga_intr`) | `52 + k` (`efpga<k>_intr`) |
+| TDU slot | `NUM_HARTS` | `NUM_HARTS + k` |
+| pads | `efpga_pad_0` on | after those of fabric `k - 1` |
+| names in the SoC | `mosaic_efpga_i`, `EFPGA_WIN_IDX` | `mosaic_efpga<k>_i`, `EFPGA<k>_WIN_IDX` |
+
+The always-on bus has one port for all the fabrics' registers, split by
+address bits [15:12]; an address of no fabric in it reads 0 and takes writes
+without an error. The generator builds fabric `k` in `generated/efpga_<k>/`
+and copies its core to module `eFPGA_<k>`; tiles of the same name and text are
+compiled once, and two fabrics with a tile of the same name and different text
+are refused.
+
+Firmware takes fabric `k` with the `_at` forms of `efpga.h`:
+`mosaic_efpga_reg_at(k, offset)`, `mosaic_efpga_load_at`,
+`mosaic_efpga_connect_at`, `mosaic_efpga_irq_enable_at`,
+`mosaic_efpga_irq_pending_at`, `mosaic_efpga_task_at` and
+`MOSAIC_EFPGA_WINDOW_AT(k)`. The old names are fabric 0. The header has
+`MOSAIC_EFPGA_COUNT`, `MOSAIC_EFPGA_STRIDE`, `MOSAIC_EFPGA_FIRST_PADS` and
+`MOSAIC_EFPGA_PAD_COUNTS` only with several fabrics; `efpga.h` takes one
+fabric without them. At cold boot the firmware loads the design of each fabric
+from flash. A refused unload, clock or stream of a fabric stops the loads of
+that fabric only. The failure TITAN reports is the first, with the fabric in
+bits [15:12].
+
+One design per fabric, in order, `-` for a fabric left empty; `--more
+DESIGN@K` puts a design for fabric `K` in TITAN's image, where fabric `K`'s
+arrays are `efpga<K>_<design>` (fabric 0's keep `efpga_<design>`):
+
+```bash
+./mosaic efpga run tb/efpga/irq_job.v tb/efpga/irq_job.v --config configs/mosaic_efpga_multi.yaml \
+    --more tb/efpga/task_count.v@0 --more tb/efpga/task_count.v@1 --test tb/efpga/multi_test.c
+./mosaic efpga check my_design.v --config configs/mosaic_efpga_multi.yaml --fabric 1
+```
+
+`pack_flash.py` takes `--efpga` and `--efpga-unload` once per fabric, in the
+same order; `EFPGA_STREAM` of `sw/firmware/Makefile` and `EFPGA_DESIGN` of
+`run_fw.sh` take a list.
+
+A design's tag is 16 bits of a hash of its placement, and a wrapper takes an
+unload whose tag is that of the design in its fabric. Two designs on two
+fabrics with the same tag and different unload streams are refused when they
+are compiled: the unload of one, written to the other fabric, would pass the
+check.
+
+The check `tb/efpga/multi_test.c` (sweep step `efpga_multi`, run only when named) runs on TITAN
+with `irq_job` in both fabrics. Both count down at once; each interrupt is its
+own fabric's source, the lower claimed first; fabric 0 is unloaded and loaded
+with `task_count` while fabric 1's job runs on and interrupts; a task for
+fabric 0's slot goes to fabric 0 alone; fabric 1 is swapped to `task_count`
+and takes its own slot's task; fabric 0's unload written to fabric 1 is
+refused at its tag (cause 5). On 2026-12-19 it passed in 2 hours 40 minutes: the custom fabric simulates about 13 µs of the SoC's time per second, `small` 84, and `./mosaic efpga run` gives a run 5 hours. `efpga_multi_log` and
+`efpga_multi_floonoc` do the same on the LOG and FlooNoC buses.
+
+Limits:
+
+- at most 12 fabrics, with 32 pads in all;
+- with `scheduler.tdu`, `16 - N` harts for `N` fabrics;
+- the TDU has one queue: a task at its head for one fabric's slot waits there,
+  and the tasks behind it with it, until that fabric takes it, as for a hart;
+- nothing is timed: `--macro`, `--delays`, `--layout` and `--div` are for one
+  fabric, and each of several runs at the reset clock, one cycle in 4;
+- the physical flow takes one fabric (`flow-preflight` refuses a list);
+- the whole SoC changes with a list, so a list is not a drop-in for a hardened
+  design.
 
 ## How the fabric is configured
 
@@ -950,8 +1172,12 @@ drives it. `sim -r -w` replays the VCD into the 6514 configuration latches
 of `small` and keeps their final values as their initial state. The frame
 ports are then tied to 0, so no latch can change again, and `opt` folds each
 latch into its constant. What remains is the design as the fabric's routing
-and LUTs build it. Every flip-flop starts at 0: the fabric's, as the loader
-leaves them, and the design's. ABC's `pdr` must find an invariant that keeps
+and LUTs build it. `memory_map` makes flip-flops of the design's memories
+and of a custom fabric's RegFiles, which AIGER cannot hold. Every flip-flop
+starts at 0: the fabric's, as the loader leaves them, and the design's. So
+does every word of a memory: FABulous's `RegFile_32x4.v` starts its words at
+0 in simulation, but on silicon nothing clears them, and the proof holds for
+a design whose memory and RegFiles start equal. ABC's `pdr` must find an invariant that keeps
 `bad` low, and `dprove` must reach the same verdict by pairing the
 flip-flops of the two sides. `EQUIV_TIMEOUT` (600 s) bounds each engine.
 Each design's negative control, the fabric loaded with the next design's
@@ -1000,8 +1226,8 @@ What it does not cover:
 
 `tb/efpga/run_wrapper.sh` builds `tb_mosaic_efpga.sv` around the wrapper with
 both simulators. The bench is the bus master on both ports and writes the
-streams to `BITSTREAM`, and the TDU on the worker slot. Each simulator makes 34
-runs. Thirty, three that must pass and 27 negative controls, have the fabric's
+streams to `BITSTREAM`, and the TDU on the worker slot. Each simulator makes 37
+runs. Thirty-three, three that must pass and 30 negative controls, have the fabric's
 clock on every cycle (`FABRIC_DIV` 1), where every latency they check is exact.
 Four have it at the reset value, one cycle in four: the three designs must pass
 with their latencies as bounds, `CLKDIV` must read its reset value, drop a write
@@ -1015,7 +1241,7 @@ more and all 6,696 latches are read back, against what its
 |---|---|
 | `silent` | Out of reset the loader has cleared the fabric once, nothing is configured, the fabric is cut off whatever `CONTROL` says, and a request is answered in one cycle with `blocked`. A flag is cleared by a 1 in its own bit and not by a 1 in any other bit of `STATUS` (a `clear` or a reset drops both), and stays set when it is set in the cycle of that write. A write of fewer than four bytes and a write to `TAG` change nothing, and `TAG` reads 0. `counter8_en`, which never acknowledges, is blocked while it is isolated; connected, a read and a write are answered with `timeout` 257 cycles after the grant, where a blocked request is answered one cycle after it. The counter drives the pads for 300 cycles and matches its RTL, every pad input reaches the fabric, and every pad passes on a value forced at the fabric's outputs. A request cut off in the last cycle of the timeout ends by `timeout`, one cut off a cycle earlier by the cut-off, `blocked`. `isolate`, set while a request is open, puts every line to the design at 0, an acknowledge is no longer heard, and the request ends at once, `blocked`; connected again, the design does not see it. `TAG` names the counter, and its unload removes it after it has run: one clock pulse after the last frame, one clear, then `STATUS`, `CONTROL` and `TAG` as after `clear` |
 | `task` | `task_count`, a design with the task ports alone, as a worker of a model of the TDU that holds one descriptor at the head of its queue. Without a design a task is taken and cut at once. Loaded and connected, two tasks end with the result the design computes, each on the east edge until its end and named in `TASK`, the slot asleep after each with `task_valid` low. A wake with an empty queue puts the slot back to sleep with `TASK` unchanged. A pop held back keeps the slot awake, and a park then puts it to sleep with nothing taken. A `task_done` still high when a task is taken keeps `task_valid` low until it falls, and the task then runs. A task the design never ends runs for 50 cycles and is parked: `cut`, `0xFAB0_0BAD`, `task_valid` low, the flag cleared by a 1 in its own bit only. A task in the cycle its pop is granted, parked: taken and cut, never on the edge. A `task_done` still high when a task is taken (forced at the slot) keeps `task_valid` low; parked then, the task is cut without reaching the design; given again, it runs once the done falls. A task cut off by `isolate` while it runs, and one given while isolated, are cut; the second never reaches the fabric, and a wake with an empty queue while isolated sets no `cut`. A pop granted in the first cycle after the fabric is connected, with `task_done` forced high at the fabric's output, keeps `task_valid` low until it falls. Connected again without the user reset the design's count goes on. Its unload removes it, and a task is cut again. Throughout, `task_id` on the east edge is that of the task given whenever `task_valid` is high, and the interrupt stays 0: `task_count` has no `irq`, which the shell holds low |
-| `regs` | Every bit of a frame's check word is compared, and the frame is written only when it matches; every bit of the CRC word is compared; a word one bit away from the sync word starts no frame, so the loader keeps waiting for the sync word and does not look at a header for a missing column after it; and each of the 28 columns the fabric does not have is refused. A `clear` and a reset while the strobes of a frame are high, and a `clear` in the middle of a frame, leave the loader idle and `FrameData` still while the strobes fall; a word written while the loader clears waits and is taken. The loader refuses a stream with a flipped bit (cause 3), one without the frame of the last strobe line and one without that of the first (2), one for the first column the fabric does not have (1), three that are cut short: after the sync word, in a frame and before the CRC word, and a word that is not the sync word, alone (4). The flipped bit is refused at the check word of its frame, which never reaches the latches. `isolate` is clear all the while: each time the loader clears the fabric once, with one clock pulse after the strobes fell, the fabric stays cut off, and a word written afterwards starts nothing. The watchdog fires exactly `LOAD_TIMEOUT` cycles after the last word of a stream cut short, only a word of the stream restarts it, and an idle loader has none. `bus_regs`, configured and never connected, is cleared, leaves no tag behind, is loaded again, kept through a reset, and unloaded. A design whose tag is 0 (with the check of 0), one whose check does not match its tag, and `bus_regs` with any one of the 32 latches of its check wrong are refused (5); a stream with its tag and a wrong check, whole but for its end word and CRC, and a stream cut before its last pass, are cleared by a reset. Then `bus_regs` is loaded once more with `isolate` clear by a writer whose word after a pause comes as late as the watchdog allows: nothing reaches the fabric before the CRC has matched. Then, with `bus_regs`: the reset value of a register, a walking one and a walking zero through all 32 data lines, every line of the east edge checked during every request, the lines of the address and of the byte enables one at a time, the answer to a write, which carries the value the design shows as it acknowledges, the second register and the address line, an acknowledge in the cycle the fabric is cut off (the answer, with no flag), an acknowledge left high while the fabric was cut off (not taken for the answer to the first request after it is connected), an acknowledge that never falls, a request cut off while it waits for such an acknowledge, by a pulse of `isolate` one cycle long, one that falls in the last cycle of the timeout and one after 100 cycles, one that rises in the last cycle, a word written after configuration, the user reset, and `isolate` at the end. Then `bus_regs`, which has run, is kept through a reset: no clear, `STATUS` 0, `TAG` naming it, a request blocked. A load stream, the unload of the counter, and the tag word with each of its 32 bits flipped are refused at their second word (cause 5), with no frame written. Its own unload is refused when it is cut short after the sync word, after the tag word, before a check word and in a frame (4), with a frame for a column that is not there (1), with a wrong CRC (3), without its last frame (2), and with a flipped bit in its 41st frame (3), at that frame's check word and after its first 40 frames: each time the design stays, cut off, with its tag, and nothing clears it. Its whole unload then removes it, with exactly two clock pulses; a stray word written right after is given up by the watchdog and cleared. The counter is loaded in its place, answers by `timeout`, and counts to exactly 50 on the pads; a request open when its unload's sync word comes is answered at once, and the unload drops the `blocked` it leaves and the `timeout` of the request before; right after that unload, a load without a frame is refused for its coverage. `bus_regs` comes back, reads 0 before its user reset and its reset value after it, and takes a new value. Throughout every run, no frame goes into a connected fabric, and the interrupt is 0 in every cycle after one in which the fabric was not connected |
+| `regs` | Every bit of a frame's check word is compared, and the frame is written only when it matches; every bit of the CRC word is compared; a word one bit away from the sync word starts no frame, so the loader keeps waiting for the sync word and does not look at a header for a missing column after it; and each of the 28 columns the fabric does not have is refused. A `clear` and a reset while the strobes of a frame are high, and a `clear` in the middle of a frame, leave the loader idle and `FrameData` still while the strobes fall; a word written while the loader clears waits and is taken. The loader refuses a stream with a flipped bit (cause 3), one without the frame of the last strobe line and one without that of the first (2), one for the first column the fabric does not have (1), three that are cut short: after the sync word, in a frame and before the CRC word, and a word that is not the sync word, alone (4). The flipped bit is refused at the check word of its frame, which never reaches the latches. `isolate` is clear all the while: each time the loader clears the fabric once, with one clock pulse after the strobes fell, the fabric stays cut off, and a word written afterwards starts nothing. The watchdog fires exactly `LOAD_TIMEOUT` cycles after the last word of a stream cut short, only a word of the stream restarts it, and an idle loader has none. `bus_regs`, configured and never connected, is cleared, leaves no tag behind, is loaded again, kept through a reset, and unloaded. A design whose tag is 0 (with the check of 0), one whose check does not match its tag, and `bus_regs` with any one of the 32 latches of its check wrong are refused (5); a stream with its tag and a wrong check, whole but for its end word and CRC, and a stream cut before its last pass, are cleared by a reset. Then `bus_regs` is loaded once more with `isolate` clear by a writer whose word after a pause comes as late as the watchdog allows: nothing reaches the fabric before the CRC has matched. Then, with `bus_regs`: the reset value of a register, a walking one and a walking zero through all 32 data lines, every line of the east edge checked during every request, the lines of the address and of the byte enables one at a time, the answer to a write, which carries the value the design shows as it acknowledges, the second register and the address line, an acknowledge in the cycle the fabric is cut off (the answer, with no flag), an acknowledge left high while the fabric was cut off (not taken for the answer to the first request after it is connected), an acknowledge that never falls, a request cut off while it waits for such an acknowledge, by a pulse of `isolate` one cycle long, one that falls in the last cycle of the timeout and one after 100 cycles, one that rises in the last cycle, a word written after configuration, the user reset, and `isolate` at the end. Then `bus_regs`, which has run, is kept through a reset: no clear, `STATUS` 0, `TAG` naming it, a request blocked. A load stream, the unload of the counter, and the tag word with each of its 32 bits flipped are refused at their second word (cause 5), with no frame written. Its own unload is refused when it is cut short after the sync word, after the tag word, before a check word and in a frame (4), with a frame for a column that is not there (1), with a wrong CRC (3), without its last frame (2), and with a flipped bit in its 41st frame (3), at that frame's check word and after its first 40 frames: each time the design stays, cut off, with its tag, and nothing clears it. A reset in the middle of its unload keeps it the same way, with no clear: with all but the CRC in, and with the strobes of its 53rd, 13th and 9th frame high, in the second part and its first frame and in the first part; the unload goes in again from its start each time. Its whole unload then removes it, with exactly two clock pulses; a stray word written right after is given up by the watchdog and cleared. The counter is loaded in its place, answers by `timeout`, and counts to exactly 50 on the pads; a request open when its unload's sync word comes is answered at once, and the unload drops the `blocked` it leaves and the `timeout` of the request before; right after that unload, a load without a frame is refused for its coverage. `bus_regs` comes back, reads 0 before its user reset and its reset value after it, and takes a new value. Then it runs, its whole unload goes in, and a reset comes 0 to 5 cycles after the CRC, one run of the design for each: in the first three the tag is still in the latches, the reset keeps the design and its unload removes it; in the last three the clear has written the latches and the reset clears again, with `STATUS` 0 and `TAG` 0. Both outcomes must occur, and `bus_regs` loaded after each reads 0. Throughout every run, no frame goes into a connected fabric, and the interrupt is 0 in every cycle after one in which the fabric was not connected |
 
 A control puts a stream in the wrong role, makes the bench send a whole
 stream where it would cut one short, or forces a fault into the wrapper, and
@@ -1043,6 +1269,8 @@ must end with the failure named for it:
 | a frame's strobes falling one cycle late, from the counter's load on | `frame_data_moved_after_a_strobe` |
 | the tag forced to 0 around each reset | `warm_reset_cleared` |
 | one copy of the check forced to 0 around each reset, each copy in its own run | `warm_reset_cleared` |
+| the tag forced to 0 around a reset in an unload | `clear_of_a_design_that_ran` |
+| the answer given the read data of the edge after the acknowledge | `read_data_taken_late` |
 | `bus_regs` where the design without a tag is expected | `untagged_design_accepted` |
 | the TDU's park pulse forced low | `park_ignored` |
 | the cut of a task forced off | `task_without_a_design` |
@@ -1055,6 +1283,20 @@ after that unless a clear sets it to 0 (`frame_hold`, since 2026-12-05): the
 two periods the [write check](#hardening-for-gf180mcu) of `efpga_sta.sh`
 allows a strobe. The bench writes a word in every cycle the loader takes
 one, so the next frame's first data word comes at that edge.
+
+Since 2026-12-06 it also checks two more things in every run. The loader
+never starts a clear while a design that has run is in the latches, from the
+fabric's first clock edge while configured and connected until the pulse of
+its unload: the
+bench names it in the cycle before the strobes would rise, where the clear
+itself could make the fabric oscillate and stop the simulator with no
+reason. A clear after every frame of the unload but before its pulse does
+that: the first version of the control above, without this check, hung
+Icarus and ended Verilator with `DIDNOTCONVERGE`. And read data is taken in
+the cycle the hard part first sees `ack` high and in no other: from that
+edge until the fabric's next one, the bench turns the read data the fabric
+shows to its complement, which an answer taken a cycle late would carry,
+since `bus_regs` holds its read data steady.
 
 How much the bench would notice was measured with mutants: copies of the
 wrapper with one fault each, run in Icarus through the runs that must
@@ -1081,7 +1323,9 @@ of the sweep.
   runs, a read of `BITSTREAM` held while the loader steps, the strobes held
   one cycle longer, and read data taken a cycle after the acknowledge.
   The strobes held one cycle longer have been caught since 2026-12-05,
-  by `frame_hold`; its control is that fault, forced from the bench.
+  by `frame_hold`, and read data taken a cycle after the acknowledge since
+  2026-12-06, by the probe of the read data; the control of each is that
+  fault, forced from the bench.
 - 2026-10-21, the worker slot: 16 mutants of the task logic, written in a
   review and run through the `task` run. The first bench caught 7; four
   cases were added (a park in the cycle of a granted pop and while a task
@@ -1178,7 +1422,14 @@ came at 27.2 ms, and the second boot ended at 54.4 ms with exit value
 `0x8000_0504`, after its workers ran. The step's marker names the design
 and the one warm reboot, which `run_fw.sh` prints only with `EFPGA_DESIGN` and
 after counting the reboots in the log, so the step cannot pass on a boot
-without the fabric or without the second boot.
+without the fabric or without the second boot. `efpga_swap` boots the same
+SoC with `EFPGA_MORE=tb/efpga/alu_regs.v` and the check
+`tb/efpga/swap_test.c`, also with one warm reboot: the firmware swaps the
+packed design for another from flash and back ([A user's
+design](#a-users-design)), and the second boot finds the packed design,
+which the first left in the fabric. It took 1,561 s on 2026-12-07. Given an
+`alu_regs` that subtracts instead, the check ends the run at its fifth
+check (`0x4000_0005`); measured once, not part of the sweep.
 
 Measured on 2026-10-19: the `regs` run ends at 214 µs of simulated time
 (`silent` at 78 µs), a boot from flash at about 27 ms, which takes 300 to
@@ -1205,6 +1456,12 @@ more compile jobs and a browser open on this 11 GB machine, were stopped for
 low memory during the Verilator build. On 2026-11-30, with `shell_regs16` on
 16 pads, it took 8,378 s alone on the machine. Run beside the `medium` proofs
 (3.6 GB), both were stopped for low memory: run the two one after the other.
+
+On the custom fabric of `configs/mosaic_efpga_custom.yaml`, measured on
+2026-12-17 beside other jobs: `efpga_custom` took 653 s with its 16 runs and two
+refusals, and `efpga_custom_soc` 6,029 s: the boot with `mac_regs` ends at
+34 ms (2,180 s) and the one with `mem_regs` at 35 ms (2,731 s), at 13 to 16 µs
+of simulated time per second, each after a Verilator build with two compile jobs.
 
 ```bash
 nix develop .#sim --command tb/efpga/run.sh
@@ -1644,6 +1901,8 @@ out: +95.11 at one cycle in four, 104.9 ns, since 2026-11-07):
 Each design's numbers hold for its own placement: nextpnr knows none of this, and
 another design can fail. So the one-command flow runs this check on each user
 design when it is given the macro (`EFPGA_MACRO`, [A user's design](#a-users-design)).
+With the macro's delays ([delays for nextpnr](#delays-for-nextpnr)) nextpnr places
+by them, but the check still decides.
 
 The sweep step `efpga_netlist` requires all three designs to pass, after a run at
 `EFPGA_STA_DIV=1` has failed hold on `bus_regs`.
@@ -1655,6 +1914,97 @@ scripts import); LibreLane, loguru and FABulous's pure-Python modules on the
 the `klayout` wheel; a `python3` that is FABulous's interpreter, for
 LibreLane's own helper scripts; FABulous's settings built without validation,
 which would enable a PDK through ciel; and Magic DRC unconditional.
+
+### Delays for nextpnr
+
+```bash
+nix develop .#fabric --command python3 util/mosaic_gen/efpga_gen.py \
+    --delays build/efpga_netlist/fabric --out build/efpga_netlist/delays
+./mosaic efpga run my_design.v --delays build/efpga_netlist/delays --macro build/efpga_netlist/fabric
+```
+
+nextpnr 0.9 reads two files of a fabric, its BELs and its pips
+(`.FABulous/bel.v2.txt` and `pips.txt`, `generic/viaduct/fabulous/fabulous.cc`).
+Each pip's delay is a whole number of 0.05 ns. FABulous writes 8 for every pip,
+0.4 ns, and nextpnr's code fixes a LUT at 3.0 ns, a flip-flop's setup at 2.5 and
+its clock to output at 1.0. With those, nextpnr put `task_count` at 33 MHz where
+the hardened fabric runs it at 11.
+
+`efpga_gen.py --delays RUN` gives each pip the delay of the hardened fabric
+stitched in `RUN`, at `max_ss_125C_4v50`. It runs FABulous 2.2.0's timing model
+(`fabric_cad/timing_model`, physical mode) in the fabric shell, on copies of each
+tile's netlist and slow-corner parasitics, with GF180MCU's slow library. The model
+times each pip through the switch matrix multiplexer it selects. On `small`, 18,500
+pips take 7 minutes and 0.6 GB. Inside a tile a pip costs from 0.001 to 16.2 ns,
+median 5.1; the 128 pips into a LUT input have a median of 3.5. Between abutted
+tiles, a pip costs 0.001 ns. Three corrections make the model usable on
+GF180MCU, all in `efpga_gen.py`:
+
+- **One arc per pin pair** (`fabulous_sdf`). The model reads OpenSTA's SDF with
+  `sdf_timing` 0.0.4, which returns from each `COND` the list it is building and
+  then extends that list with itself. The list doubles at every conditional
+  arc. A `mux4_1` has 72 such arcs, and the first try at LUT4AB was stopped
+  after 17 minutes at 6.4 GB. The model also keeps one delay per pin pair,
+  the last it reads. So each cell's arcs, conditional or not, become one arc per
+  pin pair at the largest delay of any of them: 3 s and 48 MB for LUT4AB. The
+  flip-flops' minimum `PERIOD` goes too, since `sdf_timing` cannot parse it.
+- **Latch names** (`fabulous_netlist`). Yosys names a latch after its wire and type
+  (`\Q$_DLATCH_P_`), and `sdf_timing` takes no `$`.
+- **Clock skew** (`clock_arrival`, `skewed`). nextpnr does not time the clock. A
+  tile takes `UserCLK` from the tile below it, so the clock reaches each row up a
+  column later: 4.4 ns a row at ss. `bus_regs`'s worst path drops two rows,
+  which costs it 8.9 of its 55.1 ns. Without this correction nextpnr estimated
+  53.6 ns. The model measures each tile type's delay from `UserCLK` to `UserCLKo`
+  and to its latest flip-flop (`clock.json`). It follows `eFPGA.v`'s chain to the
+  clock's arrival at each tile (`clock_ns` in the manifest). A pip from one tile
+  to another then costs the time by which the first tile's clock comes after the
+  second's, if it does. Every such pip moves one tile, so along any path these
+  additions sum to at least the skew the tiles see. Pips toward a later clock
+  stay as they are.
+
+`pips.txt` holds the fabric's own pips with these delays, each rounded up to a
+whole 0.05 ns. `pips.ns.txt` holds the model's nanoseconds before the skew. The run
+refuses a macro that is not clean, or one with a changed input manifest, the
+fabric's or a tile run's. It refused `fabric_m3`, whose tiles were hardened again
+on 2026-12-03. It also refuses pips that are not the fabric's routing, and a run
+that changes the PDK clone. `./mosaic efpga macro` (`tb/efpga/run_netlist.sh`)
+writes them after the stitch.
+
+`efpga_gen.py --timed DELAYS` places and routes with them. It gives nextpnr a
+`FAB_ROOT` of the fabric's BELs and those pips. A clock under nextpnr's 12 MHz
+target is reported, not a failure (`--timing-allow-fail`). The run prints
+nextpnr's last estimate after routing and records it in the manifest
+(`estimates`). In the one-command flow, `EFPGA_DELAYS` (`--delays` of
+`./mosaic efpga run`) does this. With `EFPGA_MACRO`, the result line also shows
+the estimate beside the STA's own path between flip-flops at ss. A
+`### WARNING` follows if the estimate is the faster of the two.
+
+On the macro of 2026-12-03 at one cycle in four of 50 ns, between flip-flops at ss
+(2026-12-10):
+
+| Design | nextpnr, 0.4 ns pips | With the delays | Its STA | Fabric's shortest clock, untimed placement | The same, placed with the delays |
+|---|---|---|---|---|---|
+| `counter8_en` | 18.4 ns | 73.6 ns | 65.3 ns | 60.9 ns | 65.3 ns |
+| `bus_regs` | 15.7 ns | 59.1 ns | 53.0 ns | 125.5 ns (N 3) | 94.9 ns (N 2) |
+| `task_count` | 30.2 ns | 113.8 ns | 90.4 ns | 174.5 ns (N 4) | 154.3 ns (N 4) |
+| `shell_regs` | — | 48.4 ns | 43.1 ns | 142.3 ns (N 3), an earlier compile | 114.8 ns (N 3) |
+
+- The estimate is 12 to 26 % above the STA, never below. The STA still decides.
+  The 0.4 ns pips made each design 3 to 3.5 times too fast.
+- The shortest clock covers the window, whose paths nextpnr does not time. Its
+  pads are cells without delays. Placed with the delays, the window's paths still
+  shorten: `bus_regs` runs at one cycle in two instead of three.
+  `counter8_en`, which has no window, came out 7 % slower.
+- A tile timed alone drives nothing outside itself. Alone, LUT4AB measures 2.3 ns
+  from `UserCLK` to `UserCLKo`; in the macro its `buf_1` drives the next tile's
+  two `clkbuf_16` and takes 4.4 ns a row. So the skew the delays add is about
+  half the real skew, and the margin covers the rest. A load on each tile's
+  outputs, the next tile's, would close this.
+- The cells' delays stay nextpnr's. Only `max_ss_125C_4v50` is computed.
+
+The sweep step `efpga_delays`, run only when named, computes the delays from the
+macro of `efpga_netlist`. It then runs `task_count` placed with them, timed on the
+macro, in the demonstration SoC, and fails on the warning.
 
 ### The wrapper and the macro as one block
 
@@ -2109,9 +2459,10 @@ run ([reproducing.md](reproducing.md#checking-a-machine)).
   have been accepted or refused; a reset before a refused stream is cleared
   keeps it when it was complete (refused for its coverage or its CRC): its
   unload or `clear` removes it, and it never ran. A reset in the middle of an
-  unload keeps the design partly unloaded; sending its unload again was tested
-  in Icarus in 11 runs by the review of 2026-10-18 (7 during the unload, 4
-  in its clear), on the RTL before the check of the tag, not in the sweep.
+  unload keeps the design partly unloaded, and its unload sent again from the
+  start removes it. The wrapper bench resets it at four points of the unload
+  and at each of the six cycles from its CRC through its clear, in both
+  simulators (since 2026-12-06).
 - **A refused load is cleared without its unload.** A frame goes into the
   latches only after its check word, so what a refused stream leaves behind
   is the start of a correct one, which the loader then clears. Before the
@@ -2157,9 +2508,10 @@ run ([reproducing.md](reproducing.md#checking-a-machine)).
   interrupt goes to the PLIC only: the 16 fast interrupts of the cores are all
   taken, and it wakes no worker through the TDU. It has been laid out only with
   the fabric of `small`, alone, in the two-SERV SoC, and in that SoC's chip with
-  its pad ring ([the chip](#the-chip-with-its-pad-ring)), each before the
-  interrupt existed: their wrapper has no `irq_o`, and a layout with it has not
-  been made.
+  its pad ring ([the chip](#the-chip-with-its-pad-ring)). Those three predate
+  the interrupt, so their wrapper has no `irq_o`; the two-SERV SoC hardened
+  again on 2026-12-03 (`final_mosaic_block_efpga_irq`) has it, and the chip
+  has not been hardened again.
 - **What the block leaves open.** The clock tree still does not know the macro: 17
   of its 224 nets are over 1 mm, the longest 3.46 mm, and 10 of the 26 nets that
   cross the macro on Metal5 are clock nets. The hold margin protects against that,
@@ -2168,8 +2520,8 @@ run ([reproducing.md](reproducing.md#checking-a-machine)).
   counts their coupling onto its wires, since the tiles were extracted alone. The
   flow's power of 58 mW has no switching of the fabric in it, and its 4.2 ns of
   hold skew at ss is between the wrapper's flops and the clock gate early in the
-  tree. The die is not minimised. The netlist bench has no delays. `medium` has no
-  layout.
+  tree. The die is not minimised. The netlist bench has no delays. `medium` is
+  hardened as a macro (2026-12-04), and no block or chip contains it.
 - **What the SoC with the macro leaves open.** The same clock tree, which does not
   know the macro: the 0.6 ns hold margin covers it with 6,272 hold buffers, 9 % of
   the SoC's cells, and does not remove it; the flow's hold skew is 3.6 ns at ss. Its
@@ -2199,18 +2551,23 @@ run ([reproducing.md](reproducing.md#checking-a-machine)).
 - **What the wrapper's tests do not check.** One fabric, four designs, two
   cores: the load is run by a cv32e20, from SRAM by the test firmware and
   from flash by the production firmware, and by SERV from flash. Only `shell_regs`, the
-  third design, uses the byte enables, and its check writes one byte.
+  third design, uses the byte enables. Its check writes and reads each byte
+  and each halfword alone, with a cv32e20 on each of the three buses, with
+  SERV, and on both presets (since 2026-12-07). A copy of `shell_regs` with
+  its byte enables 0 and 1 swapped, which the check before could not see
+  (it wrote byte 2 alone), ends at check 3; measured once on 2026-12-07, on
+  the cv32e20 and the OBI bus, and not part of the sweep. No design uses the byte
+  enables of a read: `shell_regs` answers one with its whole word.
   Address bits 9 to 3 are checked where they enter the fabric and are used by
   no design. The watchdog is tested at 512
   cycles, not at its default. The wrapper is reset in the middle of a load,
-  before its last pass, and with a design in the latches before and after it
-  ran, but not in the middle of an unload. The test firmware unloads only
+  before its last pass, with a design in the latches before and after it
+  ran, and in the middle of an unload and of its clear. The test firmware unloads only
   `bus_regs`, from SRAM, with no reset; the production firmware unloads
-  `shell_regs` from flash after one warm reboot (`efpga_design`), and never a
-  design other than the one packed. No design is slower than the bus timeout,
-  and
-  `bus_regs` holds its read data steady, so no test shows that read data is
-  taken in the cycle the acknowledge rises and in no other.
+  `shell_regs` from flash after one warm reboot (`efpga_design`), and swaps
+  it for `alu_regs` and back at run time, from flash (`efpga_swap`, since
+  2026-12-07), on the OBI bus only. No boot finds a design other than the one
+  packed in the fabric, as after a firmware update with a warm reboot. No design is slower than the bus timeout.
 - **What the bench of the fabric does not check.** The design is one counter. Its output
   enables are constants, so no logic of the fabric drives one. The `RAM_IO`
   edge is not exercised: its inputs are tied to 0 and its outputs are not

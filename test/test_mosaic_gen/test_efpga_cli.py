@@ -5,13 +5,18 @@ the checks of preflight's `efpga` stage, each bought with a run that found the
 same thing out late (2026-11-23..26)."""
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
+import yaml
 
 import harness.skills.flow_runner as fr
 from harness.core import REPO_ROOT, SkillResult
 from harness.skills import efpga
+from util.mosaic_gen.efpga_fabric import custom_fabric
 from harness.skills.flow_preflight import (
     MACRO_GATE, NEEDS_MEM_GB, Preflight, check_efpga_macro,
     check_layout_holds_macro, check_memory, macro_views, preflight)
@@ -151,6 +156,32 @@ def test_a_soc_with_sram_runs_the_production_firmware():
                          "EFPGA_DIV": "3"}
 
 
+def test_more_designs_go_to_the_check_and_are_never_timed(tmp_path):
+    """--more is EFPGA_MORE of run_fw.sh: the check loads them, nothing times them."""
+    alu, swap = (str(REPO_ROOT / f"tb/efpga/{n}") for n in ("alu_regs.v", "swap_test.c"))
+    r = _Runner()
+    assert efpga.run_design(SHELL_REGS, config=DEMO, test=swap, more=[alu], runner=r).ok
+    assert r.calls[0][1]["env"] == {"EFPGA_DESIGN": SHELL_REGS, "EFPGA_TEST": swap,
+                                    "EFPGA_MORE": alu}
+    for kw, why in (({}, "give --test"),
+                    ({"test": swap, "macro": str(_macro(tmp_path))}, "not timed"),
+                    ({"test": swap, "more": [str(tmp_path / "none.v")]}, "none.v")):
+        r = _Runner()
+        result = efpga.run_design(SHELL_REGS, config=DEMO, **{"more": [alu], **kw}, runner=r)
+        assert not result.ok and any(why in e for e in result.errors), (kw, result.errors)
+        assert not r.calls
+
+
+def test_delays_go_to_the_compile(tmp_path):
+    """--delays is EFPGA_DELAYS of tools.sh: nextpnr places by them, the STA still decides."""
+    (tmp_path / "pips.txt").write_text("")
+    r = _Runner()
+    assert efpga.run_design(SHELL_REGS, config=DEMO, delays=str(tmp_path), runner=r).ok
+    assert r.calls[0][1]["env"] == {"EFPGA_DESIGN": SHELL_REGS, "EFPGA_DELAYS": str(tmp_path)}
+    script = (REPO_ROOT / "tb/tools.sh").read_text()
+    assert '[ -z "${EFPGA_DELAYS:-}" ] || gen+=(--timed "$EFPGA_DELAYS")' in script
+
+
 def test_a_soc_without_sram_runs_the_generic_bench():
     """Block A has sram_kb 0: run_fw.sh cannot run there (run_generic.sh's
     header), and the sweep runs it with run_generic.sh (efpga_blocka)."""
@@ -175,6 +206,7 @@ def test_paths_are_made_absolute_for_the_scripts(monkeypatch, tmp_path):
     (dict(config=BLOCK_A, test=SHELL_TEST), "takes no --test"),
     (dict(layout="x"), "give --macro"),
     (dict(div=17), "one cycle in 1 to 16"),
+    (dict(delays="build/no_delays"), "not the --out of efpga_gen.py --delays"),
     (dict(config=str(REPO_ROOT / "configs/mosaic_tapeout_ultra.yaml")), "has no eFPGA"),
 ])
 def test_what_run_refuses_before_running(kwargs, expect):
@@ -183,6 +215,80 @@ def test_what_run_refuses_before_running(kwargs, expect):
     result = efpga.run_design(kwargs.pop("design"), runner=r, **kwargs)
     assert not result.ok and not r.calls
     assert any(expect in e for e in result.errors), result.errors
+
+
+
+# ── a custom fabric: soc.efpga with counts ───────────────────────────
+def _custom(tmp_path, efpga_key=None):
+    cfg = yaml.safe_load(Path(DEMO).read_text())
+    cfg["soc"]["efpga"] = efpga_key or {"luts": 64, "dsps": 4, "regfiles": 4}
+    path = tmp_path / "custom.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    return str(path)
+
+
+@pytest.mark.parametrize("job", ["check_designs", "prove_designs"])
+def test_a_custom_config_checks_on_its_own_fabric(tmp_path, job):
+    r = _Runner()
+    assert getattr(efpga, job)([SHELL_REGS], config=_custom(tmp_path), runner=r).ok
+    csv = Path(r.calls[0][1]["env"]["EFPGA_PRESET"])
+    assert csv.parent == REPO_ROOT / "build" / "efpga_custom" and csv.suffix == ".csv"
+    assert csv.read_text() == custom_fabric(64, 4, 4)[0]
+    assert csv.stem == hashlib.sha256(csv.read_bytes()).hexdigest()[:12]
+
+
+@pytest.mark.parametrize("job", ["check_designs", "prove_designs"])
+def test_a_preset_config_checks_on_its_preset(job):
+    r = _Runner()
+    assert getattr(efpga, job)([SHELL_REGS], config=DEMO, runner=r).ok
+    assert r.calls[0][1]["env"] == {"EFPGA_PRESET": "small"}
+
+
+@pytest.mark.parametrize("job", ["check_designs", "prove_designs"])
+@pytest.mark.parametrize("kwargs,expect", [
+    ({"preset": "medium", "config": DEMO}, "give --preset or --config, not both"),
+    ({"config": str(REPO_ROOT / "configs/mosaic_tapeout_ultra.yaml")}, "has no eFPGA"),
+    ({"config": "no/such.yaml"}, "no configuration at"),
+])
+def test_what_check_and_prove_refuse_of_a_config(job, kwargs, expect):
+    r = _Runner()
+    result = getattr(efpga, job)([SHELL_REGS], runner=r, **kwargs)
+    assert not result.ok and not r.calls
+    assert any(expect in e for e in result.errors), result.errors
+
+
+def test_a_custom_fabric_is_refused_with_a_macro(tmp_path, monkeypatch):
+    monkeypatch.setattr(efpga, "check_pdk", lambda root, rep: None)
+    macro, delays = str(_macro(tmp_path)), tmp_path / "delays"
+    delays.mkdir()
+    (delays / "pips.txt").write_text("")
+    for counts, hint in (({"luts": 64, "dsps": 4, "regfiles": 4}, False), ({"luts": 64}, True)):
+        custom = _custom(tmp_path, counts)
+        r = _Runner()
+        for result in (efpga.check_designs([SHELL_REGS], config=custom, macro=macro, runner=r),
+                       efpga.run_design(SHELL_REGS, config=custom, macro=macro, runner=r),
+                       efpga.run_design(SHELL_REGS, config=custom, delays=str(delays), runner=r),
+                       efpga.run_design(SHELL_REGS, config=custom, macro=macro, layout=macro,
+                                        runner=r),
+                       efpga.harden(config=custom, tag="t_custom", runner=r)):
+            assert not result.ok, result.summary
+            assert any("a custom fabric has no hardened tiles yet" in e for e in result.errors)
+            assert any("use preset: small" in e for e in result.errors) == hint, result.errors
+        assert not r.calls
+
+
+def test_tools_refuses_a_macro_for_a_custom_soc(tmp_path):
+    root = tmp_path / "generated"
+    (root / "efpga").mkdir(parents=True)
+    (root / "efpga" / "manifest.json").write_text("{}")
+    (root / "efpga_custom.csv").write_text("")
+    run = subprocess.run(
+        ["bash", "-c", 'source tb/tools.sh; mosaic_efpga_design "$1" "$2"', "-",
+         str(root), str(tmp_path / "log")], cwd=REPO_ROOT, capture_output=True, text=True,
+        env={"PATH": "/usr/bin:/bin", "REPO": str(REPO_ROOT), "MOSAIC_CFG": "custom.yaml",
+             "EFPGA_DESIGN": SHELL_REGS, "EFPGA_MACRO": "build/efpga_netlist/fabric"})
+    assert run.returncode == 1
+    assert "custom.yaml: a custom fabric has no hardened tiles yet" in run.stdout
 
 
 # ── the stale macro ──────────────────────────────────────────────────
@@ -489,3 +595,107 @@ def test_a_relative_path_is_the_callers_and_a_default_the_repositorys(monkeypatc
     assert efpga.check_designs(["mine.v"], runner=r).ok
     assert r.calls[0][1]["extra_args"] == [str(tmp_path / "mine.v")]
     assert efpga.new_design("d").ok and (tmp_path / "d.v").is_file()
+
+
+# ── several fabrics (docs/design-notes/efpga_multi_fabric_design.md) ──
+
+MULTI = str(REPO_ROOT / "configs/mosaic_efpga_multi.yaml")
+IRQ_JOB, TASK_COUNT, MULTI_TEST = (str(REPO_ROOT / f"tb/efpga/{n}")
+                                   for n in ("irq_job.v", "task_count.v", "swap_test.c"))
+
+
+def test_run_takes_one_design_per_fabric():
+    r = _Runner()
+    assert efpga.run_design([IRQ_JOB, TASK_COUNT], config=MULTI, test=MULTI_TEST,
+                            more=[f"{TASK_COUNT}@0"], runner=r).ok
+    (flow, kw), = r.calls
+    assert flow == "tb-soc-fw"
+    assert kw["env"] == {"EFPGA_DESIGN": f"{IRQ_JOB} {TASK_COUNT}", "EFPGA_TEST": MULTI_TEST,
+                         "EFPGA_MORE": f"{TASK_COUNT}@0"}
+    r = _Runner()
+    assert efpga.run_design(["-", TASK_COUNT], config=MULTI, runner=r).ok
+    assert r.calls[0][1]["env"] == {"EFPGA_DESIGN": f"- {TASK_COUNT}"}
+
+
+@pytest.mark.parametrize("designs,kwargs,expect", [
+    ([IRQ_JOB, IRQ_JOB, IRQ_JOB], {}, "3 designs for 2 eFPGA fabrics"),
+    ([IRQ_JOB], {}, "1 design for 2 eFPGA fabrics"),
+    ([IRQ_JOB, IRQ_JOB], {"test": MULTI_TEST, "more": [f"{TASK_COUNT}@2"]},
+     f"--more {TASK_COUNT}@2: the SoC has fabrics 0 to 1"),
+    ([IRQ_JOB, IRQ_JOB], {"div": 2}, f"--div is for one fabric: {MULTI} has 2"),
+    ([IRQ_JOB, IRQ_JOB], {"delays": "/nonexistent"}, f"--delays is for one fabric: {MULTI} has 2"),
+    ([IRQ_JOB, IRQ_JOB], {"macro": "/nonexistent"}, f"--macro is for one fabric: {MULTI} has 2"),
+    ([IRQ_JOB, IRQ_JOB], {"layout": "/nonexistent"}, f"--layout is for one fabric: {MULTI} has 2"),
+    ([IRQ_JOB, IRQ_JOB], {}, None),
+])
+def test_several_fabrics_refuse_what_is_for_one(designs, kwargs, expect):
+    r = _Runner()
+    result = efpga.run_design(designs, config=MULTI, runner=r, **kwargs)
+    if expect is None:
+        assert result.ok and r.calls
+        return
+    assert not result.ok and not r.calls
+    assert any(expect in e for e in result.errors), result.errors
+
+
+def test_one_fabric_takes_more_at_0():
+    r = _Runner()
+    assert efpga.run_design(SHELL_REGS, config=DEMO, test=SHELL_TEST, more=[f"{TASK_COUNT}@0"],
+                            runner=r).ok
+    result = efpga.run_design(SHELL_REGS, config=DEMO, test=SHELL_TEST, more=[f"{TASK_COUNT}@1"],
+                              runner=_Runner())
+    assert not result.ok and f"--more {TASK_COUNT}@1: the SoC has fabrics 0 to 0" in result.errors
+
+
+def test_check_takes_the_fabric_by_index():
+    r = _Runner()
+    assert efpga.check_designs([SHELL_REGS], config=MULTI, fabric=1, runner=r).ok
+    preset = r.calls[0][1]["env"]["EFPGA_PRESET"]
+    assert preset.endswith(".csv") and "luts 96" in Path(preset).read_text()
+    r = _Runner()
+    assert efpga.check_designs([SHELL_REGS], config=MULTI, runner=r).ok
+    assert r.calls[0][1]["env"]["EFPGA_PRESET"] == "small"
+    for job in ("check_designs", "prove_designs"):
+        result = getattr(efpga, job)([SHELL_REGS], config=MULTI, fabric=2, runner=_Runner())
+        assert not result.ok and f"--fabric 2: {MULTI} has fabrics 0 to 1" in result.errors
+    result = efpga.check_designs([SHELL_REGS], preset="small", fabric=1, runner=_Runner())
+    assert not result.ok and "--fabric picks a fabric of --config" in result.errors
+
+
+def test_a_tag_shared_by_different_streams_is_refused():
+    from util.mosaic_gen.efpga_gen import shared_tags
+    a = {"tags": {"a": 0x1234}, "outputs": {"bitstream/a.unload.hex": "s1"}}
+    b = {"tags": {"b": 0x1234, "c": 7}, "outputs": {"bitstream/b.unload.hex": "s2",
+                                                     "bitstream/c.unload.hex": "s3"}}
+    same = {"tags": {"a": 0x1234}, "outputs": {"bitstream/a.unload.hex": "s1"}}
+    assert shared_tags([a, b]) == ["tag 0x1234: a.v on eFPGA 0 and b.v on eFPGA 1"]
+    assert shared_tags([a, same]) == []
+    assert shared_tags([a, None]) == []  # an empty fabric
+    script = (REPO_ROOT / "tb/tools.sh").read_text()
+    assert "shared_tags" in script
+
+
+def test_the_cli_takes_several_designs_and_a_fabric(monkeypatch):
+    import sys
+    import harness.__main__ as cli
+    calls = []
+
+    def record(name):
+        def job(*args, **kwargs):
+            calls.append((name, args, kwargs))
+            return SkillResult(ok=True, skill="efpga", summary="recorded", details={})
+        return job
+
+    for name in ("run_design", "check_designs", "prove_designs"):
+        monkeypatch.setattr(efpga, name, record(name))
+    for argv in (["efpga", "run", "a.v", "b.v", "--config", MULTI, "--more", "c.v@1", "--test", "t.c"],
+                 ["efpga", "check", "a.v", "--config", MULTI, "--fabric", "1"],
+                 ["efpga", "prove", "a.v", "--config", MULTI, "--fabric", "1"]):
+        monkeypatch.setattr(sys, "argv", ["mosaic", *argv])
+        try:
+            cli.main()
+        except SystemExit as e:
+            assert not e.code, argv
+    (run, args, kw), (check, _, ckw), (prove, _, pkw) = calls
+    assert run == "run_design" and args == (["a.v", "b.v"],) and kw["more"] == ["c.v@1"]
+    assert ckw["fabric"] == 1 and pkw["fabric"] == 1
