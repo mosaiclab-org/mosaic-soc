@@ -33,8 +33,18 @@ SRAM; kind 1 an eFPGA stream, written word by word to the `BITSTREAM` register
 at its destination; kind 2 that design's unload stream, written the same way
 before it, and only when `TAG` is not 0; kind 3 one word, N − 1, written to the
 `CLKDIV` register at its destination between the two, so that the fabric's
-clock pulses one cycle in N (its CRC is checked). The loader takes at most 15
-entries, and so does the packer. Build with `EFPGA_STREAM=<absolute path>/<design>.hex`
+clock pulses one cycle in N (its CRC is checked). Kind 4 is a library
+stream (`--accel WORKLOAD=STREAM.hex,UNLOAD.hex`, [eFPGA
+acceleration](../../docs/efpga-acceleration.md)): the loader only skips it. Its
+destination is a workload id, not an address, and its payload is a design's
+unload words and then its stream, for `common/accel.h` to load at run time.
+The loader takes at most 15
+entries, and so does the packer. The library shares that budget with the
+workers and the boot design, instead of getting a table of its own: the
+loader's table is checked by one CRC, read before anything else, and a second
+table would be a second format for TITAN to validate before a single worker
+runs. With two workers and a boot design (four entries) that leaves 11
+accelerators; each one more worker or fabric takes one away. Build with `EFPGA_STREAM=<absolute path>/<design>.hex`
 to pack one; `EFPGA_UNLOAD` defaults to the `<design>.unload.hex` beside it,
 and `EFPGA_DIV=N` adds the clock, which is otherwise the reset value, 4.
 

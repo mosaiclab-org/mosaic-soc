@@ -14,6 +14,7 @@
 #define MOSAIC_DEPLOY_EFPGA 1u  // a stream for the eFPGA's BITSTREAM register
 #define MOSAIC_DEPLOY_EFPGA_UNLOAD 2u  // its unload, for a design a reset kept
 #define MOSAIC_DEPLOY_EFPGA_CLKDIV 3u  // one word for CLKDIV: the design's clock
+#define MOSAIC_DEPLOY_EFPGA_LIBRARY 4u  // an accelerator for accel.h: not loaded here
 
 typedef struct {
     uint32_t magic, version, header_size, entry_count;
@@ -74,6 +75,10 @@ uint32_t mosaic_cold_boot_load_workers(uint32_t *efpga_failure) {
         const uint32_t size = entries[index].size;
         const uint32_t flash_offset = entries[index].flash_offset;
         const uint32_t expected_crc32 = entries[index].crc32;
+        /* A library stream waits in flash until firmware picks it
+         * (accel.h, docs/efpga-acceleration.md): its destination is a
+         * workload id, not an address, so nothing below may read it as one. */
+        if (kind == MOSAIC_DEPLOY_EFPGA_LIBRARY) continue;
 #ifdef MOSAIC_EFPGA_BASE
         /* Fabric k of a soc.efpga list: its registers are k strides on. */
         const uint32_t fabric = (destination_address - MOSAIC_EFPGA_BASE) / MOSAIC_EFPGA_STRIDE;

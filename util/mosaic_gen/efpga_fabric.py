@@ -23,8 +23,9 @@ PRESETS = Path(__file__).resolve().parents[2] / "configs" / "efpga"
 COUNTS = ("luts", "dsps", "regfiles", "pads")
 DEFAULTS = {"dsps": 0, "regfiles": 0, "pads": 8}
 LEAST = {"luts": 1, "dsps": 0, "regfiles": 0, "pads": 8}
-# The largest grid simulated, medium's: 8 rows, 8 columns with W_IO and RAM_IO.
-MAX_ROWS = MAX_COLS = 8
+# The largest grid declared, large's: 12 rows, 12 columns with W_IO and RAM_IO. Only
+# medium's 8x8 has been simulated; `large` has not been compiled (docs/efpga.md).
+MAX_ROWS = MAX_COLS = 12
 
 NORTH = {"W_IO": "NULL", "LUT4AB": "N_term_single", "RegFile": "N_term_single2",
          "DSP": "N_term_DSP", "RAM_IO": "N_term_RAM_IO"}

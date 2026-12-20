@@ -352,7 +352,7 @@ FLASH_XIP_SIZE = 0x0100_0000
 # is configs/efpga/<name>.csv.
 EFPGA_WINDOW_BASE = 0x5000_0000
 EFPGA_WINDOW_SIZE = 0x0000_1000
-VALID_EFPGA_PRESETS = frozenset({"small", "medium"})
+VALID_EFPGA_PRESETS = frozenset({"small", "medium", "large"})
 # soc.efpga as a list (docs/design-notes/efpga_multi_fabric_design.md): fabric
 # k after the first takes PLIC source 52 + k from the 11 external interrupts,
 # and the pads of all fabrics share the 32 GPIO pins.

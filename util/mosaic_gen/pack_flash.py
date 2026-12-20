@@ -14,6 +14,12 @@ the design was timed at, which a reset puts back to 4. A design with several
 fabrics (a soc.efpga list) takes --efpga and --efpga-unload once per fabric, in
 order, - for a fabric left empty; fabric k's entries go to its registers,
 k * the manifest's stride after fabric 0's.
+
+--accel adds a library entry (kind 4, docs/efpga-acceleration.md): a stream
+that waits in flash for firmware (sw/firmware/common/accel.h) and that the
+cold-boot loader does not load. Its payload is the design's unload stream, then
+its load stream, so that firmware can also remove it later. Each takes a table
+entry of the same budget as the boot design: MAX_ENTRIES.
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ KIND_COPY = 0  # copy to SRAM at destination and check its CRC32
 KIND_EFPGA = 1  # write the words to the BITSTREAM register at destination
 KIND_EFPGA_UNLOAD = 2  # the same, first, only if the fabric holds a design
 KIND_EFPGA_CLKDIV = 3  # one word for the CLKDIV register at destination, before the stream
+KIND_EFPGA_LIBRARY = 4  # not loaded at boot: destination is a workload id; unload words, then stream
 CLKDIV = 0x18  # of the eFPGA's registers (hw/efpga/mosaic_efpga.sv)
 MAX_ENTRIES = 15  # MOSAIC_DEPLOY_MAX_ENTRIES of sw/firmware/common/cold_boot.c
 
@@ -64,9 +71,11 @@ def pack(
     efpga_unload: Path | None = None,
     efpga_div: int | None = None,
     efpgas: Sequence[tuple[int, Path, Path, int | None]] = (),
+    library: Sequence[tuple[int, Path, Path]] = (),
 ) -> dict:
     """The flash image. efpga_stream, efpga_unload and efpga_div are those of
-    fabric 0; efpgas has a (fabric, stream, unload, div) per fabric."""
+    fabric 0; efpgas has a (fabric, stream, unload, div) per fabric; library
+    a (workload id, stream, unload) per accelerator that firmware may load."""
     manifest = json.loads(manifest_path.read_text())
     images = manifest.get("images")
     if not isinstance(images, list) or not images:
@@ -165,6 +174,32 @@ def pack(
                 "source": source,
             }
             cursor = _align(cursor + len(stream), 0x1000)
+    accelerators = []
+    if library and "efpga" not in manifest:
+        raise PackError("the design has no eFPGA (soc.efpga) to load an accelerator into")
+    for workload, stream_path, unload_path in library:
+        if not 0 <= workload < 1 << 16:
+            raise PackError(f"workload id {workload}: 0 to 65535")
+        if any(workload == w for w, *_ in accelerators):
+            raise PackError(f"workload id {workload} twice")
+        unload, load = ([int(word, 16) for word in path.read_text().split()]
+                        for path in (unload_path, stream_path))
+        if not unload or not load or any(not 0 <= w < 1 << 32 for w in unload + load):
+            raise PackError(f"workload {workload}: not streams of 32-bit words, one per line")
+        stream = struct.pack(f"<{len(unload) + len(load)}I", *unload, *load)
+        crc = binascii.crc32(stream) & 0xFFFF_FFFF
+        entries.append((KIND_EFPGA_LIBRARY, workload, len(stream), cursor, crc))
+        accelerators.append((workload, stream, {
+            "workload": workload,
+            "flash_offset": f"0x{cursor:08X}",
+            "size": len(stream),
+            "unload_words": len(unload),
+            "load_words": len(load),
+            "crc32": f"0x{crc:08X}",
+            "sha256": hashlib.sha256(stream).hexdigest(),
+            "source": stream_path.name,
+        }))
+        cursor = _align(cursor + len(stream), 0x1000)
     if len(entries) > MAX_ENTRIES:
         raise PackError(f"{len(entries)} table entries; the cold-boot loader takes {MAX_ENTRIES}")
 
@@ -185,7 +220,7 @@ def pack(
     for image_id, offset in placements.items():
         blob = binaries[image_id]
         flash[offset : offset + len(blob)] = blob
-    for stream, record in streams.values():
+    for stream, record in [*streams.values(), *((s, r) for _, s, r in accelerators)]:
         offset = int(record["flash_offset"], 0)
         flash[offset : offset + len(stream)] = stream
 
@@ -211,6 +246,8 @@ def pack(
         "efpga_unload": streams.get((0, KIND_EFPGA_UNLOAD), (None, None))[1],
         "efpga_clkdiv": streams.get((0, KIND_EFPGA_CLKDIV), (None, None))[1],
     }
+    if accelerators:
+        deployment["efpga_library"] = [record for *_, record in accelerators]
     if len(fabrics) > 1:
         deployment["efpga_fabrics"] = [
             {"fabric": fabric,
@@ -233,7 +270,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="its unload stream, for a design a reset kept in the fabric")
     parser.add_argument("--efpga-div", type=int, metavar="N",
                         help="the fabric's clock for that design: one cycle in N (1 to 16)")
+    parser.add_argument("--accel", action="append", default=[], metavar="WORKLOAD=STREAM.hex,UNLOAD.hex",
+                        help="a library stream for firmware to load at run time (kind 4): "
+                             "not loaded at boot; once per accelerator")
     args = parser.parse_args(argv)
+    library = []
+    for value in args.accel:
+        try:
+            raw_id, raw_paths = value.split("=", 1)
+            stream, unload = raw_paths.split(",", 1)
+            library.append((int(raw_id, 0), Path(stream), Path(unload)))
+        except ValueError:
+            parser.error(f"invalid --accel {value!r}; expected WORKLOAD=STREAM.hex,UNLOAD.hex")
     paths: dict[int, Path] = {}
     for value in args.image:
         try:
@@ -251,7 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     efpgas = [(k, Path(s), Path(u), args.efpga_div)
               for k, (s, u) in enumerate(zip(args.efpga, args.efpga_unload)) if (s, u) != ("-", "-")]
     try:
-        pack(args.manifest, paths, args.output, efpgas=efpgas)
+        pack(args.manifest, paths, args.output, efpgas=efpgas, library=library)
     except (OSError, KeyError, TypeError, ValueError, PackError) as exc:
         parser.error(str(exc))
     return 0

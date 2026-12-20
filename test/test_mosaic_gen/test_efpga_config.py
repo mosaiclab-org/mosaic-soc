@@ -82,12 +82,12 @@ def test_the_demo_validates_and_omitting_the_key_is_valid():
 @pytest.mark.parametrize(
     "value, error",
     [
-        ({"preset": "big"}, "soc.efpga.preset 'big' not in ['medium', 'small']"),
-        ({}, "soc.efpga: give preset (one of ['medium', 'small']) or luts"),
+        ({"preset": "big"}, "soc.efpga.preset 'big' not in ['large', 'medium', 'small']"),
+        ({}, "soc.efpga: give preset (one of ['large', 'medium', 'small']) or luts"),
         ({"preset": "small", "pads": 8}, "soc.efpga: give preset or the counts, not both"),
         ({"preset": "small", "brams": 1}, "soc.efpga.brams: unknown key"),
         ("small", "soc.efpga must be a mapping or a list of mappings"),
-        ({"preset": ["small"]}, "soc.efpga.preset ['small'] not in ['medium', 'small']"),
+        ({"preset": ["small"]}, "soc.efpga.preset ['small'] not in ['large', 'medium', 'small']"),
     ],
 )
 def test_a_wrong_value_is_refused_by_name(value, error):
@@ -111,6 +111,19 @@ def test_counts_of_small_and_medium_give_their_grids():
     assert _grid(efpga_fabric.custom_fabric(64)[0]) == _grid(small)
     assert _params(efpga_fabric.custom_fabric(64)[0]) == _params(small)
     assert _grid(efpga_fabric.custom_fabric(384, pads=16)[0]) == _grid(medium)
+
+
+def test_large_is_declared_as_12_rows_of_960_lut4_and_24_pads():
+    csv = (REPO / "configs/efpga/large.csv").read_text()
+    rows = [line.split(",") for line in _grid(csv).splitlines()]
+    assert len(rows) == 14 and all(len(row) == 12 for row in rows)  # 12 logic rows, 2 terminals
+    assert all(row[0] == "W_IO" and row[1:11] == ["LUT4AB"] * 10 and row[11] == "RAM_IO"
+               for row in rows[1:-1])
+    assert sum(row.count("LUT4AB") for row in rows) * 8 == 960
+    assert efpga_gen.preset_pads(REPO / "configs/efpga/large.csv") == 24
+    assert _params(csv) == _params((REPO / "configs/efpga/medium.csv").read_text())
+    assert _grid(efpga_fabric.custom_fabric(960, pads=24)[0]) == _grid(csv)
+    assert efpga_fabric.MAX_ROWS == efpga_fabric.MAX_COLS == 12
 
 
 def test_the_first_custom_fabric():
@@ -161,10 +174,10 @@ def test_the_fabric_of_a_configuration_is_written_from_the_command_line(tmp_path
 
 
 def test_a_grid_over_the_limit_is_refused():
-    with pytest.raises(ValueError, match="12 columns, at most 8"):
-        efpga_fabric.custom_fabric(300)
-    with pytest.raises(ValueError, match="9 rows, at most 8"):
-        efpga_fabric.custom_fabric(64, pads=18)
+    with pytest.raises(ValueError, match="15 columns, at most 12"):
+        efpga_fabric.custom_fabric(400)
+    with pytest.raises(ValueError, match="13 rows, at most 12"):
+        efpga_fabric.custom_fabric(64, pads=26)
 
 
 def test_the_first_custom_fabric_validates():
@@ -181,7 +194,7 @@ def test_the_first_custom_fabric_validates():
     ({"luts": 64, "pads": 6}, "soc.efpga.pads must be an even integer of at least 8, got 6"),
     ({"luts": 64, "brams": 1}, "soc.efpga.brams: unknown key"),
     ({"dsps": 2}, "soc.efpga.luts is required with the counts"),
-    ({"luts": 300}, "soc.efpga: 12 columns, at most 8"),
+    ({"luts": 400}, "soc.efpga: 15 columns, at most 12"),
 ])
 def test_a_wrong_custom_value_is_refused_by_name(value, error):
     assert any(error in e for e in validate_soc_config(_demo(value))), validate_soc_config(_demo(value))

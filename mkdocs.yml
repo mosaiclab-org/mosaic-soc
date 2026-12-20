@@ -82,6 +82,7 @@ nav:
       - Configuration: configuration.md
       - Cores: cores.md
       - eFPGA: efpga.md
+      - eFPGA acceleration: efpga-acceleration.md
   - Flows and tools:
       - Verification: verification.md
       - Physical flow: physical-flow.md

@@ -86,7 +86,7 @@ tasks through the TDU. The configuration key `soc.efpga` puts it in the SoC:
 
 | Part | File |
 |---|---|
-| The fabric presets `small` (4x4) and `medium` (8x8) | `configs/efpga/small.csv`, `configs/efpga/medium.csv` |
+| The fabric presets `small` (4x4), `medium` (8x8) and `large` (12x12, declared only) | `configs/efpga/small.csv`, `configs/efpga/medium.csv`, `configs/efpga/large.csv` |
 | A custom fabric from counts of LUTs, DSPs, RegFiles and pads ([a custom fabric](#a-custom-fabric)), the DSP's map and its model | `util/mosaic_gen/efpga_fabric.py`; `util/mosaic_gen/efpga_dsp_map.v`, `hw/efpga/efpga_muladd.v`, `efpga_muladd_cell.v`; `configs/mosaic_efpga_custom.yaml`; `tb/efpga/mac_regs.v`, `mem_regs.v` and their checks |
 | The generator, which runs FABulous, Yosys, nextpnr and `bit_gen` | `util/mosaic_gen/efpga_gen.py` |
 | The tool shell | `nix develop .#efpga` (`flake.nix`, `util/efpga-requirements.txt`) |
@@ -151,6 +151,17 @@ east edge nearest Y`<rows>`. Only the SoC step `efpga_medium` runs it, with
 `tb/efpga/shell_regs16.v`, the shell example on all 16 pads, and its check
 `shell_regs16_test.c`: the benches of the fabric and of the wrapper, and the
 test designs with their own top_wrapper, are for `small`.
+
+## The preset `large`
+
+`configs/efpga/large.csv` is the same tiles in 12 logic rows of `W_IO`, ten
+`LUT4AB` and `RAM_IO`: 960 LUT4 and 24 pads, and the largest grid the
+generator takes (`MAX_ROWS` and `MAX_COLS` of `efpga_fabric.py`, 12). It is
+**declared, never compiled or hardened**: FABulous has not run on it, so its
+frame count, bitstream size and timing are unknown, no SoC step simulates it,
+and its area has not been placed on the die. It exists for the accelerator
+library ([eFPGA acceleration](efpga-acceleration.md)), where the load time of
+a stream grows with the fabric. A test checks its grid and its 24 pads.
 
 ## A custom fabric
 

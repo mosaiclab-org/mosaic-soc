@@ -1,0 +1,42 @@
+# Copyright 2026 MOSAIC-SoC contributors
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# eFPGA fabric preset `large`: 12 logic rows of W_IO | 10 x LUT4AB | RAM_IO, the
+# tiles of `medium` in 12 rows and 12 columns. 960 LUT4, 24 bidirectional pads
+# on the west edge. Declared only: it has not been compiled by FABulous, run in
+# simulation or hardened, so its frame count and bitstream size are not known
+# yet. It is the fabric of the accelerator library (docs/efpga-acceleration.md),
+# where a stream's load time grows with the fabric. Adapted from the same
+# FABulous 2.2.0 project template as `medium` (Apache-2.0, see UPSTREAM.md).
+# util/mosaic_gen/efpga_gen.py copies it over the fabric.csv of a fresh
+# FABulous project.
+FabricBegin
+NULL,N_term_single,N_term_single,N_term_single,N_term_single,N_term_single,N_term_single,N_term_single,N_term_single,N_term_single,N_term_single,N_term_RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+W_IO,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,LUT4AB,RAM_IO
+NULL,S_term_single,S_term_single,S_term_single,S_term_single,S_term_single,S_term_single,S_term_single,S_term_single,S_term_single,S_term_single,S_term_RAM_IO
+FabricEnd
+
+ParametersBegin
+ConfigBitMode,frame_based
+GenerateDelayInSwitchMatrix,80
+MultiplexerStyle,custom
+SuperTileEnable,TRUE
+Tile,./Tile/LUT4AB/LUT4AB.csv
+Tile,./Tile/N_term_single/N_term_single.csv
+Tile,./Tile/S_term_single/S_term_single.csv
+Tile,./Tile/RAM_IO/RAM_IO.csv
+Tile,./Tile/N_term_RAM_IO/N_term_RAM_IO.csv
+Tile,./Tile/S_term_RAM_IO/S_term_RAM_IO.csv
+Tile,./Tile/W_IO/W_IO.csv
+ParametersEnd

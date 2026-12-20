@@ -1,0 +1,31 @@
+# Copyright 2026 MOSAIC-SoC contributors
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# The accelerator library (docs/efpga-acceleration.md): designs whose streams
+# wait in flash, for firmware to load when it pays. Read by
+# util/mosaic_gen/accel_library.py.
+#
+# sw_cycles and hw_cycles are the cycles of ONE call in software and on the
+# fabric. They are ESTIMATES until `cycles_source` says `measured`: nobody has
+# run these designs against a software loop yet. Replace them with what
+# tb/efpga/accel_select_test.c reports.
+cycles_source: estimate
+accelerators:
+  - name: alu
+    design: alu_regs.v
+    preset: small
+    workload: 1
+    sw_cycles: 40
+    hw_cycles: 12
+  - name: mac
+    design: mac_regs.v
+    preset: medium
+    workload: 2
+    sw_cycles: 300
+    hw_cycles: 25
+  - name: task_count
+    design: task_count.v
+    preset: small
+    workload: 3
+    sw_cycles: 90
+    hw_cycles: 30
