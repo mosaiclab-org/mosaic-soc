@@ -218,7 +218,7 @@ def generate_hardening_config(
             f"{template_pdk!r}: {present or list(PROCESS_SPECIFIC_KEYS)} "
             "carry that process's corner names and slew limit, the config "
             "names no PDK of its own, and flow/librelane/experimental/"
-            "run_signoff.sh hardens with a hardcoded --pdk gf180mcuD. The run "
+            "run_signoff.sh picks the PDK from that template's marker. The run "
             "would succeed and measure the wrong process. Supply a template "
             f"for {design_pdk!r} via --template"
         ]

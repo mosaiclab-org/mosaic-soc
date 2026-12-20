@@ -283,9 +283,10 @@ def test_gf180_floorplans_are_unaffected_by_the_bootstrap_path():
 # ── the wrong-process hardening config ───────────────────────────────
 def test_a_hardening_config_is_refused_for_another_process():
     """The severe one. Every layer above accepted `pdk: ihp-sg13g2`, this step
-    emitted a GF180 config naming no PDK at all, and run_signoff.sh hardens
-    with a hardcoded --pdk gf180mcuD -- a run that succeeds and measures the
-    wrong process."""
+    emitted a GF180 config naming no PDK at all, and run_signoff.sh (which
+    then hardcoded --pdk gf180mcuD) hardened it -- a run that succeeds and
+    measures the wrong process. The runner now reads the template's marker,
+    but a GF180 template rendered for an IHP design is still GF180's."""
     from harness.core import REPO_ROOT
     from harness.physical.hardening import generate_hardening_config
     soc = dict(IHP_SOC, objectives={"target_clock_mhz": 10, "die_um": 700})
@@ -293,8 +294,21 @@ def test_a_hardening_config_is_refused_for_another_process():
         soc, "probe", repo_root=REPO_ROOT)
     assert text is None and errors
     joined = " ".join(errors)
-    assert "PNR_CORNERS" in joined and "gf180mcuD" in joined
+    assert "PNR_CORNERS" in joined and "'gf180mcu'" in joined
     assert "--template" in joined, "a refusal must say how to proceed"
+
+
+def test_the_signoff_runner_takes_its_pdk_from_the_config():
+    """run_signoff.sh used to pass --pdk gf180mcuD whatever the config said."""
+    from harness.core import REPO_ROOT
+    src = (REPO_ROOT / "flow/librelane/experimental/run_signoff.sh").read_text()
+    runs = [l for l in src.splitlines()
+            if "--pdk-root" in l and not l.lstrip().startswith("#")]
+    assert runs and all('--pdk "$PDK_NAME"' in l for l in runs), runs
+    assert "# mosaic-technology:" in src
+    assert "ihp-sg13g2) PDK_NAME=ihp-sg13g2" in src
+    # and the file list gets that process's cells, not GF180's by default
+    assert '--pdk "${TECHNOLOGY:-gf180mcu}"' in src
 
 
 def test_gf180_hardening_configs_still_generate():

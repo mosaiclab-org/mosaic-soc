@@ -42,6 +42,15 @@ clone-pdk: ## Clone the wafer-space GF180MCU PDK (matched to LibreLane 3.0.0)
 	git clone https://github.com/wafer-space/gf180mcu.git $(MAKEFILE_DIR)/gf180mcu --depth 1 --branch $(PDK_TAG)
 .PHONY: clone-pdk
 
+# IHP sg13g2: the PDK tree carries its own libs.tech/librelane config, so the
+# LibreLane flow can use it with --pdk ihp-sg13g2. Not pinned to a release yet
+# because none has been hardened against; pin IHP_PDK_REF once one has.
+IHP_PDK_REF ?= main
+clone-pdk-ihp: ## Clone the IHP Open PDK (sg13g2), unpinned until a run is measured on it
+	rm -rf $(MAKEFILE_DIR)/ihp
+	git clone https://github.com/IHP-GmbH/IHP-Open-PDK.git $(MAKEFILE_DIR)/ihp --depth 1 --branch $(IHP_PDK_REF)
+.PHONY: clone-pdk-ihp
+
 mosaic-gen: ## Generate the MOSAIC SoC RTL from the config (repo-root target)
 	$(MAKE) -C $(REPO_ROOT) mosaic-gen MOSAIC_CFG=$(MOSAIC_CFG)
 .PHONY: mosaic-gen

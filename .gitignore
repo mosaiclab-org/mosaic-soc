@@ -80,6 +80,7 @@ sw/device/lib/drivers/pad_control/pad_control_regs.md
 # Physical flow: the PDK clone, run trees and layout binaries are never
 # versioned. Signoff results are published as release assets.
 /flow/librelane/gf180mcu/
+/flow/librelane/ihp/
 /flow/librelane/runs/
 /flow/librelane/final/
 /flow/librelane/img/

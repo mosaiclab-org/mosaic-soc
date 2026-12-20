@@ -83,13 +83,29 @@ LOG="/tmp/ll_${TAG}.log"
 
 cd "$FLOW"
 
-if [ ! -d "$FLOW/gf180mcu" ]; then
-  echo "ERROR: PDK missing. Run 'make clone-pdk' in $FLOW first." >&2
+if [ ! -f "$FLOW/$CONFIG" ]; then
+  echo "ERROR: no such hardening config: $CONFIG" >&2
   exit 2
 fi
 
-if [ ! -f "$FLOW/$CONFIG" ]; then
-  echo "ERROR: no such hardening config: $CONFIG" >&2
+# The process comes from the config's own `# mosaic-technology:` marker (the
+# first line of every signoff template, kept by the derivation), not from a
+# literal here. This used to be a hardcoded `--pdk gf180mcuD`, so an IHP config
+# would have been hardened against GF180 and looked successful. No marker
+# means a config that predates it, and every one of those is GF180's.
+TECHNOLOGY="$(sed -nE 's/^# mosaic-technology:[[:space:]]*([A-Za-z0-9_-]+).*/\1/p' \
+  "$FLOW/$CONFIG" | head -n1)"
+case "${TECHNOLOGY:-gf180mcu}" in
+  gf180mcu)   PDK_NAME=gf180mcuD;  PDK_DIR="$FLOW/gf180mcu"; CLONE=clone-pdk ;;
+  ihp-sg13g2) PDK_NAME=ihp-sg13g2; PDK_DIR="${IHP_PDK_ROOT:-$FLOW/ihp}"; CLONE=clone-pdk-ihp ;;
+  *)
+    echo "ERROR: $CONFIG declares technology '$TECHNOLOGY', which this runner" \
+         "has no PDK for." >&2
+    exit 2 ;;
+esac
+
+if [ ! -d "$PDK_DIR" ]; then
+  echo "ERROR: PDK missing at $PDK_DIR. Run 'make $CLONE' in $FLOW first." >&2
   exit 2
 fi
 
@@ -158,7 +174,7 @@ fi
 
 python3 "$FLOW/scripts/gen_filelist.py" "$REPO" \
     --manifest "$MANIFEST" --build-root "$BUILD_ROOT" --output "$FRAGMENT" \
-    --wrapper "$WRAPPER" \
+    --wrapper "$WRAPPER" --pdk "${TECHNOLOGY:-gf180mcu}" \
     || { echo "ERROR: could not resolve the source list" >&2; exit 2; }
 fi
 # LibreLane takes one config file, so the template and the resolved lists are
@@ -238,7 +254,7 @@ if [ "${MOSAIC_WATCH_ROUTING:-0}" != "1" ]; then
   # The proven path, unchanged. The guard must not alter how a run behaves
   # when it is switched off.
   nix develop --command librelane "$RESOLVED" \
-      --pdk gf180mcuD --pdk-root "$FLOW/gf180mcu" --manual-pdk \
+      --pdk "$PDK_NAME" --pdk-root "$PDK_DIR" --manual-pdk \
       --run-tag "$TAG" \
       --save-views-to "$WORK/final_${TAG}" \
       2>&1 | tee "$LOG"
@@ -249,7 +265,7 @@ else
   # bash sets $! to the LAST command in it, so `... | tee log &` yields tee's
   # pid and the kill would hit the logger while OpenROAD carried on.
   setsid nix develop --command librelane "$RESOLVED" \
-      --pdk gf180mcuD --pdk-root "$FLOW/gf180mcu" --manual-pdk \
+      --pdk "$PDK_NAME" --pdk-root "$PDK_DIR" --manual-pdk \
       --run-tag "$TAG" \
       --save-views-to "$WORK/final_${TAG}" \
       > "$LOG" 2>&1 &
