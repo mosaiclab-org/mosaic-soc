@@ -92,3 +92,14 @@ render-image: ## Render a PNG from the final GDS
 	mkdir -p img/
 	PDK_ROOT=$(PDK_ROOT) PDK=$(PDK) python3 scripts/lay2img.py final/gds/$(TOP).gds img/$(TOP).png --width 2048 --oversampling 4
 .PHONY: render-image
+
+# ICS55 (ICsprout 55 nm). LibreLane cannot use it; it is fetched here so every
+# PDK is fetched the same way. Its flow is ECC: see flow/ecc/README.md.
+# `make unzip` downloads the release's liberty and GDS archives. Preview PDK:
+# its README forbids commercial production tapeout.
+ICS55_PDK_REF ?= main
+clone-pdk-ics55: ## Clone the ICS55 PDK (v2, 9-track) and unpack its views, for the ECC flow
+	rm -rf $(MAKEFILE_DIR)/ics55
+	git clone https://github.com/openecos-projects/icsprout55-pdk.git $(MAKEFILE_DIR)/ics55 --depth 1 --branch $(ICS55_PDK_REF)
+	$(MAKE) -C $(MAKEFILE_DIR)/ics55 unzip
+.PHONY: clone-pdk-ics55

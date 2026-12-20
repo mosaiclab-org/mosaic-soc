@@ -1712,7 +1712,8 @@ def main():
         "--dma", choices=("idma", "none"), default="idma",
         help="DMA engine; 'none' omits it entirely (saves 0.355 mm2 in GF180)",
     )
-    ca_gen.add_argument("--pdk", choices=("gf180mcu", "sky130"), default="gf180mcu")
+    from util.mosaic_gen.core_registry import VALID_PDKS as _valid_pdks
+    ca_gen.add_argument("--pdk", choices=sorted(_valid_pdks), default="gf180mcu")
     ca_gen.add_argument(
         "--target", choices=("rtl", "simulation", "tapeout"), default="rtl",
         help="Implementation intent; tapeout activates the strict physical matrix",

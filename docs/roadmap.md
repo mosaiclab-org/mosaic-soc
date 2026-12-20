@@ -18,6 +18,8 @@ section names what of it does. What does exist is in
 
 - Finish IHP sg13g2: an area calibration from a real run, corner names end to
   end, then one complete signoff.
+- Take ICS55 through ECC: a first `syn_sta` run, then `rtl2gds`, which gives
+  it the area calibration it lacks.
 - Port to sky130 to show that the technology store generalises.
 - Routability records per technology. The demonstrated densities follow the
   metal stack and do not transfer from GF180MCU.

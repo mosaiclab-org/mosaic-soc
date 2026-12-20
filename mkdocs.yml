@@ -85,6 +85,7 @@ nav:
   - Flows and tools:
       - Verification: verification.md
       - Physical flow: physical-flow.md
+      - Technologies: technologies.md
       - Tool and agent harness: agent-harness.md
       - Pinned toolchain: reproducing.md
   - Project:

@@ -98,6 +98,22 @@ TECHNOLOGIES: Dict[str, Technology] = {
         source="SITE CoreSite, SIZE 0.48 BY 3.78, in "
                "ihp-sg13g2/libs.ref/sg13g2_stdcell/lef/sg13g2_stdcell.lef",
     ),
+    # The third PDK, and the first one LibreLane cannot run: ICS55 ships no
+    # LibreLane configuration, so its physical flow is ECC (flow/ecc/), not
+    # flow/librelane. Geometry read from the v2 (9-track) SVT library LEF;
+    # the v1 7-track release is a different technology and is not declared.
+    # A preview PDK: its README forbids commercial production tapeout.
+    "ics55:ICsprout55_9TSVT": Technology(
+        key="ics55:ICsprout55_9TSVT",
+        pdk="ics55", cell_library="ICsprout55_9TSVT",
+        site_width_um=0.2, site_height_um=1.8,
+        typical_corner_token="tt_v1p2_25c",
+        sram_lef_root=None,     # SRAMs come from an online compiler; none here
+        source="SITE SC9T_site, SIZE 0.2 BY 1.8000, in icsprout55-pdk (v2, "
+               "VERSION ics55-v2) IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/"
+               "ICsprout55_9TSVT_basic.lef; typical liberty is "
+               "ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib",
+    ),
 }
 
 #: Which library a bare PDK name means. Only for PDKs where one library is the
@@ -106,6 +122,7 @@ TECHNOLOGIES: Dict[str, Technology] = {
 DEFAULT_LIBRARY: Dict[str, str] = {
     "gf180mcu": "gf180mcu_fd_sc_mcu7t5v0",
     "ihp-sg13g2": "sg13g2_stdcell",
+    "ics55": "ICsprout55_9TSVT",
 }
 
 

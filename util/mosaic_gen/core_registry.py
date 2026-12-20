@@ -308,7 +308,10 @@ VALID_SCHED_MODES = frozenset({"static", "dynamic", "power-aware"})
 # -- but nothing has been hardened on it, so it stays RTL/simulation-only via
 # TAPEOUT_PDK below. Naming it here is what lets a config reach the generator
 # paths that have never seen a non-GF180 value; that is the point of adding it.
-VALID_PDKS = frozenset({"gf180mcu", "sky130", "ihp-sg13g2"})
+# `ics55` (ICsprout 55 nm, v2) was added as the third: declared in
+# technology.py from its own LEF, cells in hw/asic/ics55/, physically reachable
+# only through the ECC flow (flow/ecc/). Not tapeout-qualified either.
+VALID_PDKS = frozenset({"gf180mcu", "sky130", "ihp-sg13g2", "ics55"})
 VALID_PROFILES = frozenset({"soc", "testbench"})
 VALID_TARGETS = frozenset({"rtl", "simulation", "tapeout"})
 VALID_PERIPHERALS = frozenset({"uart", "gpio", "timer", "spi", "i2c", "serial_link"})

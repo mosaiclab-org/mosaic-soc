@@ -34,7 +34,7 @@ def test_the_calibrated_pdk_still_sizes():
     assert fp.die_side_um > 0
 
 
-@pytest.mark.parametrize("pdk", ["sky130", "ihp-sg13g2", "asap7"])
+@pytest.mark.parametrize("pdk", ["sky130", "ihp-sg13g2", "ics55", "asap7"])
 def test_an_uncalibrated_pdk_is_refused_not_answered(pdk):
     fp, errs = derive_floorplan(_cfg(pdk), target_utilisation=0.823)
     assert fp is None, f"{pdk} got a die out of GF180 calibration"

@@ -81,6 +81,7 @@ sw/device/lib/drivers/pad_control/pad_control_regs.md
 # versioned. Signoff results are published as release assets.
 /flow/librelane/gf180mcu/
 /flow/librelane/runs/
+/flow/librelane/ics55/
 /flow/librelane/final/
 /flow/librelane/img/
 /flow/librelane/*/runs/*/*

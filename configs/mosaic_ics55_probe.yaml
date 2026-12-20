@@ -1,0 +1,39 @@
+# The third-PDK probe: ICS55 (ICsprout 55 nm, v2 9-track), the same smallest
+# useful design as configs/mosaic_ihp_probe.yaml -- one SERV titan, XIP, no
+# SRAM -- so the two probes differ only in the process.
+#
+# target: simulation. ICS55 is declarable (VALID_PDKS) and not tapeout-
+# qualified (TAPEOUT_PDK). Its physical path is ECC, not LibreLane: see
+# flow/ecc/README.md. ICS55 is a preview PDK whose README forbids commercial
+# production tapeout.
+soc:
+  name: mosaic_ics55_probe
+  pdk: ics55
+  target: simulation
+  cores:
+  - ip: serv
+    count: 1
+    role: titan
+    isa: rv32ic
+    with_csr: 1
+    compressed: 1
+  memory:
+    sram_kb: 0
+    scratchpad_bytes: 512
+    boot_rom_kb: 1
+  dma: none
+  debug: false
+  plic: false
+  bus: obi
+  scheduler:
+    tdu: false
+    mode: static
+  peripherals: [uart, spi]
+  objectives:
+    target_clock_mhz: 10
+    # MANDATED, not derived. Nothing on this technology has been measured, so
+    # the area model cannot choose a die -- it refuses, correctly. A number
+    # supplied here is an input, and the run is what will tell us whether it
+    # was a sane one. 700 um is a guess sized off GF180's 2-hart result with
+    # room to spare; being wrong is the expected outcome and is the point.
+    die_um: 700

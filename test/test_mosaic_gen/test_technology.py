@@ -485,3 +485,56 @@ def test_the_pad_cell_port_is_output_not_inout():
         code = "\n".join(l for l in src.splitlines()
                           if not l.lstrip().startswith("//"))
         assert "inout" not in code, f"{rel} declares an inout port"
+
+
+# ── ICS55, the third PDK ─────────────────────────────────────────────
+# Declared from the v2 9-track library's own collateral. Physically it is
+# reachable only through ECC (harness/physical/ecc.py): the PDK ships no
+# LibreLane configuration.
+def test_ics55_is_declared_from_its_own_lef():
+    t = resolve("ics55")
+    assert t is not None and t.key == "ics55:ICsprout55_9TSVT"
+    assert t.site == (0.2, 1.8)
+    assert t.typical_corner_token == "tt_v1p2_25c"
+    assert "SC9T_site" in t.source
+    assert t.sram_lef_root is None
+
+
+def test_ics55_is_a_valid_pdk_but_not_a_tapeout_one():
+    from util.mosaic_gen.core_registry import TAPEOUT_PDK, VALID_PDKS
+    assert "ics55" in VALID_PDKS
+    assert TAPEOUT_PDK != "ics55"
+
+
+def test_ics55_clock_gate_uses_the_cells_own_test_enable():
+    """CKGTX1_9TSVT is (Q, CK, E, TE): like GF180, unlike IHP, the scan
+    enable is a pin, so no OR is built in front of the gate."""
+    from harness.core import REPO_ROOT
+    src = (REPO_ROOT / "hw/asic/ics55/tc_clk.sv").read_text()
+    code = _code(src)
+    assert "CKGTX1_9TSVT" in code and ".TE(test_en_i)" in code
+    assert "en_i | test_en_i" not in code
+    assert "gf180mcu_fd_" not in code and "sg13g2_" not in code
+    for mod in ("tc_clk_gating", "tc_clk_and2", "tc_clk_buffer",
+                "tc_clk_inverter", "tc_clk_mux2"):
+        assert f"module {mod}" in src, f"{mod} missing from the ICS55 variant"
+
+
+def test_ics55_tristate_enable_is_active_high():
+    """TBUFX4_9TSVT is bufif1(Y, A, OE): active high, like GF180's bufz and
+    unlike IHP's ebufn, so en_i must NOT be inverted."""
+    from harness.core import REPO_ROOT
+    src = _code((REPO_ROOT / "hw/asic/ics55/tc_pad.sv").read_text())
+    assert "TBUFX4_9TSVT" in src and ".OE(en_i)" in src
+    assert "~en_i" not in src
+    assert "output wire  pad_io" in src
+
+
+def test_ics55_cells_are_registered_for_the_file_list():
+    import sys
+    from harness.core import REPO_ROOT
+    sys.path.insert(0, str(REPO_ROOT / "flow/librelane/scripts"))
+    import gen_filelist as g
+    assert g.tech_cells("ics55") == ("hw/asic/ics55/tc_clk.sv",
+                                     "hw/asic/ics55/tc_pad.sv")
+

@@ -64,7 +64,7 @@ Everything else:
 - the `log` and `floonoc` bus fabrics;
 - every design with an on-chip SRAM pool or external RAM;
 - every design that keeps the DMA, the debug module or the PLIC;
-- every design on `pdk: sky130` or `pdk: ihp-sg13g2`.
+- every design on `pdk: sky130`, `pdk: ihp-sg13g2` or `pdk: ics55`.
 
 Simulation coverage differs by feature, and some of these have none. The
 gaps are listed under [Known defects and gaps](#known-defects-and-gaps).
@@ -74,7 +74,9 @@ The IHP sg13g2 technology is declared in the technology store
 probe configuration (`configs/mosaic_ihp_probe.yaml`) and an unqualified signoff
 template. `./mosaic pdk-port ihp-sg13g2` reports five of eight porting
 requirements missing, starting with an area calibration from a hardened run.
-For sky130, none of the eight is satisfied.
+For sky130, none of the eight is satisfied. ICS55 is declared the same way
+(`configs/mosaic_ics55_probe.yaml`), with ECC as its only physical flow; see
+[technologies.md](technologies.md).
 
 ## What is proven, and how
 

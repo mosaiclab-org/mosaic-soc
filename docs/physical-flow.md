@@ -7,9 +7,10 @@ synthesis and routing, and Magic, KLayout and Netgen for the final checks.
 
 **Which technologies have a hardened design.** Only GF180MCU (the wafer-space
 `gf180mcuD` PDK, tag 1.8.0, with the 7-track 5 V standard-cell library). Designs
-that name `pdk: sky130` or `pdk: ihp-sg13g2` are RTL and simulation only: the
-validator refuses `target: tapeout` for them, and no layout has been signed off
-on either. See [status.md](status.md).
+that name `pdk: sky130`, `pdk: ihp-sg13g2` or `pdk: ics55` are RTL and
+simulation only: the validator refuses `target: tapeout` for them, and no
+layout has been signed off on any of them. See [status.md](status.md) and
+[technologies.md](technologies.md).
 
 Layouts are not in version control. The repository tracks only the
 `final/metrics.json` of the runs that the area model and the waivers cite, and

@@ -102,6 +102,9 @@ TECH_CELLS_BY_PDK = {
     "gf180mcu": ("hw/asic/gf180/tc_clk.sv", "hw/asic/gf180/tc_pad.sv"),
     "ihp-sg13g2": ("hw/asic/ihp-sg13g2/tc_clk.sv",
                    "hw/asic/ihp-sg13g2/tc_pad.sv"),
+    # ICS55 is never hardened by LibreLane (it ships no LibreLane config), but
+    # the ECC flow reads the same file list, so its cells register here too.
+    "ics55": ("hw/asic/ics55/tc_clk.sv", "hw/asic/ics55/tc_pad.sv"),
 }
 DEFAULT_PDK = "gf180mcu"
 
