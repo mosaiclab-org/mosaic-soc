@@ -142,7 +142,7 @@ harness/
   core.py            SkillResult, validate_config, run_cmd (streams child output,
                      enforces timeouts, kills the process group)
   agent.py           the bounded model/tool loop and the scope classifier
-  agent_tools.py     the typed tool registry (22 tools)
+  agent_tools.py     the typed tool registry (23 tools)
   gates.py           gate prerequisites, shared by the loop and the MCP server
   skill_policy.py    per-skill effect, cost, scope and approval declarations
   approvals.py       time-limited approval tokens

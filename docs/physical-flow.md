@@ -210,6 +210,39 @@ verdict on a run in progress.
     --max-runs 4 --dry-run
 ```
 
+## Learning from past runs
+
+A run directory is about 4 GB and stays on the machine that made it.
+`mosaic physical-intent qor` keeps one line per run instead, with its verdict,
+objectives and every setting, in `build/qor/<design>.jsonl`:
+
+```bash
+# on the server, after a run and before its directory is cleaned up
+./mosaic physical-intent qor --record <run>
+# anywhere the journal has been copied to
+./mosaic physical-intent qor --design mosaic_block_b
+```
+
+It reports the best accepted run, what each pair of runs that differs in one
+setting showed, why the others were rejected, and at most one next value to try,
+with its reason and the runs behind it. Agents read the same answer through the
+`qor_feedback` tool. It launches nothing: the next run still goes through
+`optimize` and a person's approval.
+
+The rules are arithmetic. If the best run has setup slack to spare, the next
+clock period is halfway to the point where that slack is used up, or to the
+slowest period that has already failed. If no run passes, the next step is the
+one setting that addresses the failure of the run closest to passing. If no
+setting does, it says to read the reports.
+
+For an ECC run, record ECC's own report with
+`ecc report qor --json > qor.json` and `--record-ecc qor.json`. ECC and
+LibreLane records are never compared with each other, and ECC's composite score
+is shown but not used, since it stays high when a dimension was not measured.
+
+The runs listed below cannot be recorded: only their metrics were kept, not
+their settings.
+
 ## Measured results
 
 Read from the tracked `final/metrics.json` files on 2026-10-03, the two runs with

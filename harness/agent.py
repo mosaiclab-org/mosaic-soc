@@ -197,6 +197,8 @@ def _analysis_tools_for(request: str) -> set[str]:
         return {"wrapper_analyze"}
     if re.search(r"\b(?:drc|lvs|design\s+rule)\b", text):
         return {"drc_analyze", "drc_scan"}
+    if re.search(r"\b(?:qor|quality\s+of\s+results|ppa)\b", text):
+        return {"qor_feedback"}
     if re.search(r"\b(?:topology|memory\s+map|boot\s+layout)\b", text):
         return {"topology_check"}
     if re.search(r"\b(?:config(?:uration)?|yaml|hjson)\b", text):

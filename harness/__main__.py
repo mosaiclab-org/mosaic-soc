@@ -472,6 +472,42 @@ def cmd_physical_intent(args):
         ), verbose=True)
         return
 
+    if args.physical_intent_cmd == "qor":
+        from .core import REPO_ROOT as _R
+        from .physical import qor
+
+        errors: list = []
+        flow = args.flow
+        design = args.design
+        for source, read in ([(p, qor.record_librelane) for p in args.record or []]
+                             + [(p, qor.record_ecc) for p in args.record_ecc or []]):
+            entry, problems = (read(_Path(source), repo_root=_R)
+                               if read is qor.record_librelane
+                               else read(_Path(source)))
+            errors += problems
+            if entry is None:
+                continue
+            path = (_Path(args.journal) if args.journal
+                    else qor.journal_path(_R, entry["design"]))
+            new = qor.append(path, entry)
+            print(f"{'recorded' if new else 'already recorded'}: "
+                  f"{entry['run']} -> {path}")
+            design, flow = design or entry["design"], entry["flow"]
+        if design is None:
+            _print_result(SkillResult(
+                ok=False, skill="physical-intent",
+                summary="nothing recorded and no --design named",
+                errors=errors), verbose=True)
+            return
+        path = _Path(args.journal) if args.journal else qor.journal_path(_R, design)
+        records, notes = qor.load(path)
+        result = qor.feedback(records, design, flow=flow, pdk=args.pdk)
+        result["notes"] += notes
+        _print_result(SkillResult(
+            ok=not errors, skill="physical-intent", summary=qor.summary(result),
+            details=result, errors=errors), verbose=True)
+        return
+
     if args.physical_intent_cmd == "power":
         from .core import REPO_ROOT as _R
         from .physical.power import run_power_analysis
@@ -1606,6 +1642,24 @@ def main():
     sp_led.add_argument("--design", default=None, help="only this DESIGN_NAME")
     sp_led.add_argument("--pdk", default=None,
                         help="label recorded on the metrics")
+
+    # `qor` keeps one line per run, small enough to bring back from the server
+    # that ran it, and turns those lines into one next experiment.
+    sp_qor = pi_sub.add_parser(
+        "qor", help="record runs in a journal, and say what to try next")
+    sp_qor.add_argument("--record", type=IN, action="append", metavar="RUN_DIR",
+                        help="add a finished LibreLane run; repeat for several")
+    sp_qor.add_argument("--record-ecc", type=IN, action="append", metavar="JSON",
+                        help="add the output of `ecc report qor --json`")
+    sp_qor.add_argument("--design", default=None,
+                        help="DESIGN_NAME (default: the design just recorded)")
+    sp_qor.add_argument("--flow", choices=("librelane", "ecc"),
+                        default="librelane",
+                        help="which flow's records to read (default: the flow "
+                             "just recorded, else librelane)")
+    sp_qor.add_argument("--pdk", default=None, help="only records on this PDK")
+    sp_qor.add_argument("--journal", type=OUT, default=None,
+                        help="JSONL journal (default build/qor/<design>.jsonl)")
 
     # `screen` is the cheap-stage verdict on a run, finished or still going:
     # the post-global-routing timing screen, and the final-area band implied

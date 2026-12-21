@@ -394,12 +394,7 @@ def compare(candidate: PPA, baseline: PPA,
 def ledger(runs_root: Path, *, design: Optional[str] = None,
            pdk: Optional[str] = None, repo_root: Optional[Path] = None
            ) -> Tuple[List[PPA], List[Dict[str, Any]]]:
-    """Every finished run under `runs_root`, and every single-variable pair.
-
-    An experiment's `gains` are its second run relative to its first, and are
-    None when either run is rejected -- the verdicts still say which one
-    failed, which is a finding in itself (a setting that breaks a gate).
-    """
+    """Every finished run under `runs_root`, and every single-variable pair."""
 
     runs: List[PPA] = []
     for d in sorted(Path(runs_root).iterdir()):
@@ -408,8 +403,18 @@ def ledger(runs_root: Path, *, design: Optional[str] = None,
         p, _ = evaluate(d, pdk=pdk, repo_root=repo_root)
         if p is not None and (design is None or p.design == design):
             runs.append(p)
+    return runs, experiments(runs)
 
-    experiments: List[Dict[str, Any]] = []
+
+def experiments(runs: List[PPA]) -> List[Dict[str, Any]]:
+    """Every pair of runs that differs in exactly one setting.
+
+    An experiment's `gains` are its second run relative to its first, and are
+    None when either run is rejected -- the verdicts still say which one
+    failed, which is a finding in itself (a setting that breaks a gate).
+    """
+
+    found: List[Dict[str, Any]] = []
     for i, a in enumerate(runs):
         for b in runs[i + 1:]:
             if (a.knobs is None or b.knobs is None
@@ -421,9 +426,9 @@ def ledger(runs_root: Path, *, design: Optional[str] = None,
                 continue
             cause, headline = named
             result, _ = compare(b, a)
-            experiments.append({
+            found.append({
                 "setting": cause, "values": moved[headline],
                 "keys": sorted(moved), "runs": [a.run, b.run],
                 "accepted": [a.accepted, b.accepted],
                 "gains": result["gains"] if result else None})
-    return runs, experiments
+    return found

@@ -196,6 +196,23 @@ TOOL_SPECS = (
         },
     ),
     AgentToolSpec(
+        "qor_feedback",
+        "Read the recorded quality of results of one design: the best accepted "
+        "run, what each single-setting experiment showed, why runs were "
+        "rejected, and one next setting with its evidence. Call it before "
+        "proposing any physical setting. It launches nothing.",
+        {
+            "type": "object",
+            "properties": {
+                "design": {"type": "string"},
+                "flow": {"type": "string", "enum": ["librelane", "ecc"]},
+                "pdk": {"type": "string"},
+            },
+            "required": ["design"],
+            "additionalProperties": False,
+        },
+    ),
+    AgentToolSpec(
         "wrapper_analyze",
         "Analyze RTL ports and classify the native bus in memory. Set output to persist analysis JSON before wrapper scaffolding.",
         {
@@ -567,6 +584,17 @@ class AgentToolRegistry:
             return DocGen(self.repo_root).dashboard_summary(
                 self._path(arguments["path"]) if arguments.get("path") else None
             )
+        if name == "qor_feedback":
+            from .physical import qor
+
+            design = str(arguments["design"])
+            records, notes = qor.load(qor.journal_path(self.repo_root, design))
+            result = qor.feedback(records, design,
+                                  flow=str(arguments.get("flow", "librelane")),
+                                  pdk=arguments.get("pdk"))
+            result["notes"] += notes
+            return SkillResult(ok=True, skill=name, summary=qor.summary(result),
+                               details=result)
         if name == "wrapper_analyze":
             from .skills.wrapper_smith import WrapperSmith
 

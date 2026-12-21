@@ -296,6 +296,7 @@ def scope_effect_precondition(
         "flow_list": all_scopes,
         "doc_config": all_scopes,
         "doc_dashboard": all_scopes,
+        "qor_feedback": {"analysis", "drc", "physical"},
         "drc_analyze": {"analysis", "drc", "physical"},
         "drc_scan": {"analysis", "drc", "physical"},
         "soc_generate": {"config", "rtl", "simulation", "integration", "physical"},

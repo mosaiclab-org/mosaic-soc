@@ -46,7 +46,7 @@ Each command is a *skill*: a deterministic Python module under
 | `tb-smith` | `generate`, `run`, `wake-demo`: the testbench for one wrapped core |
 | `tb-matrix` | `axes`, `plan`, `run`, `report`: coverage of the configuration space |
 | `wrapper-smith` | `families`, `fetch`, `analyze`, `scaffold`: integrate a new core |
-| `physical-intent` | `floorplan`, `harden`, `watch`, `metrics`, `ppa`, `ledger`, `power`, `screen`, `optimize`, `netlist-diff`, `evidence`: the physical flow's models, gates and records |
+| `physical-intent` | `floorplan`, `harden`, `watch`, `metrics`, `ppa`, `ledger`, `qor`, `power`, `screen`, `optimize`, `netlist-diff`, `evidence`: the physical flow's models, gates and records |
 | `flow-preflight` | check the preconditions of a long run |
 | `drc-triage` | `analyze` and `scan`: classify DRC and LVS reports |
 | `gls-triage` | state what a gate-level simulation verdict supports |
@@ -165,7 +165,7 @@ It has two modes:
   `integration` and `physical`. Each request begins with the `session_new` tool,
   which binds the user's words to a new session.
 
-The server offers 22 tools:
+The server offers 23 tools:
 
 | Group | Tools |
 |---|---|
@@ -175,7 +175,7 @@ The server offers 22 tools:
 | Flows | `flow_list`, `flow_run` |
 | Testbenches | `tb_generate`, `tb_run`, `tb_wake_demo`, `tb_matrix_plan`, `tb_matrix_run` |
 | Core integration | `wrapper_analyze`, `wrapper_scaffold` |
-| Reports | `drc_analyze`, `drc_scan`, `doc_config`, `doc_dashboard` |
+| Reports | `qor_feedback`, `drc_analyze`, `drc_scan`, `doc_config`, `doc_dashboard` |
 
 `efpga`, `flow-preflight`, `gls-triage`, `netlist-diff`, `waiver-author` and
 `pdk-port` have no tool yet; in a gated session the agent asks the user to run them.
