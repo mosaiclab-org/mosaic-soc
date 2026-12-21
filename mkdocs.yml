@@ -81,6 +81,7 @@ nav:
       - Architecture: architecture.md
       - Configuration: configuration.md
       - Cores: cores.md
+      - GPU core: gpu.md
       - eFPGA: efpga.md
   - Flows and tools:
       - Verification: verification.md

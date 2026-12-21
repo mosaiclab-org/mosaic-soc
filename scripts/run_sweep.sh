@@ -64,6 +64,7 @@ STEPS=(
   "sci_tb_fazyrv|TB PASS|tb/sci/fazyrv/run.sh"
   "sci_tb_picorv32|TB PASS|tb/sci/picorv32/run.sh"
   "sci_tb_hazard3|TB PASS|tb/sci/hazard3/run.sh"
+  "gpu|^TB PASS$|tb/gpu/run.sh"
   "efpga_fabric|TB PASS|tb/efpga/run.sh"
   "efpga_wrapper|TB PASS|tb/efpga/run_wrapper.sh"
   "efpga_powerup|TB PASS|tb/efpga/run_powerup.sh"

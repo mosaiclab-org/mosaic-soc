@@ -18,6 +18,7 @@ bus.
 | choose or add a core | [Supported cores](cores.md) |
 | understand the generated design | [Architecture](architecture.md) |
 | put my own logic in the embedded FPGA | [eFPGA fabric](efpga.md) |
+| try the small GPU core on its own | [GPU core](gpu.md) |
 | run or read the tests | [Verification](verification.md) |
 | harden a design into a layout | [Physical flow](physical-flow.md) |
 | use the `mosaic` command or connect an AI agent | [Tool and agent harness](agent-harness.md) |

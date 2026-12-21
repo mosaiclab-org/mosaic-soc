@@ -1,0 +1,23 @@
+CAPI=2:
+
+name: "mosaic:ip:gpu"
+description: "MOSAIC-SoC small SIMT core"
+
+# Copyright 2026 MOSAIC-SoC contributors
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+
+filesets:
+  files_rtl:
+    files:
+    - gpu_pkg.sv
+    - gpu_lane.sv
+    - gpu_regfile.sv
+    - gpu_divergence.sv
+    - gpu_warp_sched.sv
+    - mosaic_gpu.sv
+    file_type: systemVerilogSource
+
+targets:
+  default:
+    filesets:
+    - files_rtl
