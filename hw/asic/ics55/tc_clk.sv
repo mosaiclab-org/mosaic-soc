@@ -19,14 +19,15 @@ module tc_clk_and2 (
 endmodule
 
 // Bound to a clock buffer cell, as GF180's is, because the eFPGA's UserCLK
-// needs one (hw/efpga/mosaic_efpga.sv). X8 mirrors GF180's clkbuf_8; it is a
-// starting point, not a measured choice.
+// needs one (hw/efpga/mosaic_efpga.sv). The 7-track library has no separate
+// clock-buffer family, so this is a plain BUF; ECC's own CTS uses BUFX8 to
+// BUFX20. X8 is a starting point, not a measured choice.
 module tc_clk_buffer (
   input  logic clk_i,
   output logic clk_o
 );
 
-  CLKBUFX8_9TSVT u_buf (
+  BUFX8H7R u_buf (
       .A(clk_i),
       .Y(clk_o)
   );
@@ -34,19 +35,20 @@ module tc_clk_buffer (
 endmodule
 
 // Description: Behavioral model of an integrated clock-gating cell (ICG)
-// ---- tc_clk_gating replaced for ICS55 (ICsprout55 9-track SVT) ---------
+// ---- tc_clk_gating replaced for ICS55 (ics55_LLSC_H7CR, 7-track RVT) ----
 // Same reason as the GF180 and IHP variants: the generic behavioural latch
 // has no standard cell to map to and survives synthesis as an unmapped
 // $_DLATCH_N_. Bound to the library's latch-based clock gate instead.
 // Everything else in this file is verbatim from
 // hw/vendor/pulp_platform/tech_cells_generic/src/rtl/tc_clk.sv.
 //
-// CKGTX1_9TSVT is (Q, CK, E, TE): a dedicated test-enable pin, like GF180's
-// icgtp_1 and unlike IHP's lgcp_1, so test_en_i goes straight to TE and no OR
-// is built outside the cell. Read from the library's own Verilog model:
-// latch on ~CK of (E | TE), Q = latch & CK.
+// ICGX1H7R is (CK, E, ECK), with no test-enable pin: like IHP's lgcp_1 and
+// unlike GF180's icgtp_1. So test_en_i is OR'd into the enable outside the
+// cell, which holds the clock on during scan. Read from the library's own
+// Verilog model: latch on ~CK of E, ECK = latch & CK.
 //
-// UNVERIFIED: nothing has been synthesised against this library here yet.
+// ECC's ICS55 profile lists ICG* as dont_use, which stops synthesis from
+// inferring clock gates. It does not remove one instantiated here.
 module tc_clk_gating #(
     // Kept for interface compatibility with the generic cell.
     parameter bit IS_FUNCTIONAL = 1'b1
@@ -57,11 +59,13 @@ module tc_clk_gating #(
     output logic clk_o
 );
 
-  CKGTX1_9TSVT u_icg (
-      .CK(clk_i),
-      .E (en_i),
-      .TE(test_en_i),
-      .Q (clk_o)
+  logic gate_en;
+  assign gate_en = en_i | test_en_i;
+
+  ICGX1H7R u_icg (
+      .CK (clk_i),
+      .E  (gate_en),
+      .ECK(clk_o)
   );
 
 endmodule

@@ -100,9 +100,21 @@ TECHNOLOGIES: Dict[str, Technology] = {
     ),
     # The third PDK, and the first one LibreLane cannot run: ICS55 ships no
     # LibreLane configuration, so its physical flow is ECC (flow/ecc/), not
-    # flow/librelane. Geometry read from the v2 (9-track) SVT library LEF;
-    # the v1 7-track release is a different technology and is not declared.
+    # flow/librelane. The 7-track library is the default because it is the one
+    # the installed ECC's ICS55 profile names, cell by cell.
     # A preview PDK: its README forbids commercial production tapeout.
+    "ics55:ics55_LLSC_H7CR": Technology(
+        key="ics55:ics55_LLSC_H7CR",
+        pdk="ics55", cell_library="ics55_LLSC_H7CR",
+        site_width_um=0.2, site_height_um=1.4,
+        typical_corner_token="typ_tt_1p2_25",
+        sram_lef_root=None,     # SRAMs come from an online compiler; none here
+        source="SITE core7, SIZE 0.200 BY 1.400, in icsprout55-pdk v1.10.103 "
+               "prtech/techLEF/N551P6M_ecos.lef; typical liberty is "
+               "ics55_LLSC_H7CR_typ_tt_1p2_25_nldm.lib",
+    ),
+    # Same PDK, the v2 release's 9-track rows. No tech cells are bound to it
+    # and ECC 0.1.0-alpha.12 has no profile for it.
     "ics55:ICsprout55_9TSVT": Technology(
         key="ics55:ICsprout55_9TSVT",
         pdk="ics55", cell_library="ICsprout55_9TSVT",
@@ -122,7 +134,7 @@ TECHNOLOGIES: Dict[str, Technology] = {
 DEFAULT_LIBRARY: Dict[str, str] = {
     "gf180mcu": "gf180mcu_fd_sc_mcu7t5v0",
     "ihp-sg13g2": "sg13g2_stdcell",
-    "ics55": "ICsprout55_9TSVT",
+    "ics55": "ics55_LLSC_H7CR",
 }
 
 

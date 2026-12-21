@@ -95,10 +95,12 @@ render-image: ## Render a PNG from the final GDS
 
 # ICS55 (ICsprout 55 nm). LibreLane cannot use it; it is fetched here so every
 # PDK is fetched the same way. Its flow is ECC: see flow/ecc/README.md.
-# `make unzip` downloads the release's liberty and GDS archives. Preview PDK:
-# its README forbids commercial production tapeout.
-ICS55_PDK_REF ?= main
-clone-pdk-ics55: ## Clone the ICS55 PDK (v2, 9-track) and unpack its views, for the ECC flow
+# Pinned to the 7-track release, the library ECC's ICS55 profile uses; `main` is
+# the 9-track v2. An installed ECC already carries a copy, so this is only for
+# reading the PDK or running without it. `make unzip` downloads the liberty and
+# GDS archives. Preview PDK: its README forbids commercial production tapeout.
+ICS55_PDK_REF ?= v1.10.103-r2
+clone-pdk-ics55: ## Clone the ICS55 PDK (v1, 7-track) and unpack its views, for the ECC flow
 	rm -rf $(MAKEFILE_DIR)/ics55
 	git clone https://github.com/openecos-projects/icsprout55-pdk.git $(MAKEFILE_DIR)/ics55 --depth 1 --branch $(ICS55_PDK_REF)
 	$(MAKE) -C $(MAKEFILE_DIR)/ics55 unzip

@@ -1,4 +1,4 @@
-# The third-PDK probe: ICS55 (ICsprout 55 nm, v2 9-track), the same smallest
+# The third-PDK probe: ICS55 (ICsprout 55 nm, 7-track), the same smallest
 # useful design as configs/mosaic_ihp_probe.yaml -- one SERV titan, XIP, no
 # SRAM -- so the two probes differ only in the process.
 #

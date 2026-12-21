@@ -488,15 +488,16 @@ def test_the_pad_cell_port_is_output_not_inout():
 
 
 # ── ICS55, the third PDK ─────────────────────────────────────────────
-# Declared from the v2 9-track library's own collateral. Physically it is
+# Declared from the 7-track library's own collateral, the one ECC's profile uses. Physically it is
 # reachable only through ECC (harness/physical/ecc.py): the PDK ships no
 # LibreLane configuration.
 def test_ics55_is_declared_from_its_own_lef():
     t = resolve("ics55")
-    assert t is not None and t.key == "ics55:ICsprout55_9TSVT"
-    assert t.site == (0.2, 1.8)
-    assert t.typical_corner_token == "tt_v1p2_25c"
-    assert "SC9T_site" in t.source
+    assert t is not None and t.key == "ics55:ics55_LLSC_H7CR"
+    assert t.site == (0.2, 1.4)
+    assert t.typical_corner_token == "typ_tt_1p2_25"
+    assert "core7" in t.source
+    assert resolve("ics55:ICsprout55_9TSVT").site == (0.2, 1.8)
     assert t.sram_lef_root is None
 
 
@@ -506,14 +507,14 @@ def test_ics55_is_a_valid_pdk_but_not_a_tapeout_one():
     assert TAPEOUT_PDK != "ics55"
 
 
-def test_ics55_clock_gate_uses_the_cells_own_test_enable():
-    """CKGTX1_9TSVT is (Q, CK, E, TE): like GF180, unlike IHP, the scan
-    enable is a pin, so no OR is built in front of the gate."""
+def test_ics55_clock_gate_builds_the_test_enable_outside_the_cell():
+    """ICGX1H7R is (CK, E, ECK): like IHP, unlike GF180, there is no scan
+    enable pin, so test_en_i is OR'd in front of the gate."""
     from harness.core import REPO_ROOT
     src = (REPO_ROOT / "hw/asic/ics55/tc_clk.sv").read_text()
     code = _code(src)
-    assert "CKGTX1_9TSVT" in code and ".TE(test_en_i)" in code
-    assert "en_i | test_en_i" not in code
+    assert "ICGX1H7R" in code and ".E  (gate_en)" in code
+    assert "gate_en = en_i | test_en_i" in code
     assert "gf180mcu_fd_" not in code and "sg13g2_" not in code
     for mod in ("tc_clk_gating", "tc_clk_and2", "tc_clk_buffer",
                 "tc_clk_inverter", "tc_clk_mux2"):
@@ -521,11 +522,11 @@ def test_ics55_clock_gate_uses_the_cells_own_test_enable():
 
 
 def test_ics55_tristate_enable_is_active_high():
-    """TBUFX4_9TSVT is bufif1(Y, A, OE): active high, like GF180's bufz and
+    """TBUFX4H7R is bufif1(Y, A, OE): active high, like GF180's bufz and
     unlike IHP's ebufn, so en_i must NOT be inverted."""
     from harness.core import REPO_ROOT
     src = _code((REPO_ROOT / "hw/asic/ics55/tc_pad.sv").read_text())
-    assert "TBUFX4_9TSVT" in src and ".OE(en_i)" in src
+    assert "TBUFX4H7R" in src and ".OE(en_i)" in src
     assert "~en_i" not in src
     assert "output wire  pad_io" in src
 
